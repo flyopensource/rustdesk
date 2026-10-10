@@ -36,7 +36,8 @@ ServerProfileStatus managedStatus({
 }
 
 void main() {
-  test('Android server profile status includes managed and manual routes', () {
+  test('Android server profile status preserves manual routes and custom URL',
+      () {
     final status = ServerProfileStatus.fromJson('''
       {
         "configured": true,
@@ -44,9 +45,6 @@ void main() {
         "bootstrap_url": "https://mirror.example/rud.cfg",
         "bootstrap_url_is_default": false,
         "use_managed_server_profile": false,
-        "managed_id_server": "managed.example:21116",
-        "managed_relay_server": "managed.example:21117",
-        "managed_key": "managed-key",
         "manual_id_server": "manual.example:21116",
         "manual_relay_server": "manual.example:21117",
         "manual_key": "manual-key"
@@ -56,12 +54,20 @@ void main() {
     expect(status.useManagedServerProfile, isFalse);
     expect(status.bootstrapUrl, 'https://mirror.example/rud.cfg');
     expect(status.bootstrapUrlIsDefault, isFalse);
-    expect(status.managedIdServer, 'managed.example:21116');
-    expect(status.managedRelayServer, 'managed.example:21117');
-    expect(status.managedKey, 'managed-key');
+    expect(status.bootstrapUrlForEditing, 'https://mirror.example/rud.cfg');
     expect(status.manualIdServer, 'manual.example:21116');
     expect(status.manualRelayServer, 'manual.example:21117');
     expect(status.manualKey, 'manual-key');
+  });
+
+  test('default configuration URL is never prefilled for editing', () {
+    final status = ServerProfileStatus.fromJson('''
+      {
+        "bootstrap_url": "https://packaged.example/rud.cfg",
+        "bootstrap_url_is_default": true
+      }
+    ''');
+    expect(status.bootstrapUrlForEditing, isEmpty);
   });
 
   testWidgets('server settings text fields preserve literal input',

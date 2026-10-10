@@ -115,10 +115,14 @@ fn bootstrap_url_for(configured: &str, default_url: &str) -> String {
     }
 }
 
-pub fn bootstrap_url_is_default() -> bool {
-    LocalConfig::get_option(BOOTSTRAP_URL_OPTION)
-        .trim()
-        .is_empty()
+pub fn bootstrap_url_for_ui() -> (String, bool) {
+    let configured = LocalConfig::get_option(BOOTSTRAP_URL_OPTION);
+    let configured = configured.trim();
+    if configured.is_empty() || configured == default_bootstrap_url() {
+        (String::new(), true)
+    } else {
+        (configured.to_owned(), false)
+    }
 }
 
 pub fn device_enrollment_key() -> ResultType<auth::Key> {
@@ -495,7 +499,11 @@ async fn download_bootstrap(url: &str) -> ResultType<Vec<u8>> {
         bail!("Invalid provisioning bootstrap URL")
     }
     let client = crate::hbbs_http::create_http_client_async_no_redirect(TlsType::Rustls, false);
-    let mut response = client.get(url).send().await?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?;
     let final_url = response.url();
     if final_url.scheme() != parsed.scheme()
         || final_url.host_str() != parsed.host_str()
@@ -514,7 +522,7 @@ async fn download_bootstrap(url: &str) -> ResultType<Vec<u8>> {
         bail!("Provisioning bootstrap is too large")
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response.chunk().await.map_err(reqwest::Error::without_url)? {
         if bytes.len() + chunk.len() > MAX_ENVELOPE_SIZE {
             bail!("Provisioning bootstrap is too large")
         }

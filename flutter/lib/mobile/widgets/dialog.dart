@@ -18,9 +18,6 @@ class ServerProfileStatus {
   final String bootstrapUrl;
   final bool bootstrapUrlIsDefault;
   final bool useManagedServerProfile;
-  final String managedIdServer;
-  final String managedRelayServer;
-  final String managedKey;
   final String manualIdServer;
   final String manualRelayServer;
   final String manualKey;
@@ -45,9 +42,6 @@ class ServerProfileStatus {
     this.bootstrapUrl = '',
     this.bootstrapUrlIsDefault = true,
     this.useManagedServerProfile = false,
-    this.managedIdServer = '',
-    this.managedRelayServer = '',
-    this.managedKey = '',
     this.manualIdServer = '',
     this.manualRelayServer = '',
     this.manualKey = '',
@@ -67,6 +61,9 @@ class ServerProfileStatus {
       source == 'provisioned' ||
       source == 'waiting' ||
       source == 'not_configured';
+
+  String get bootstrapUrlForEditing =>
+      bootstrapUrlIsDefault ? '' : bootstrapUrl;
 
   bool get unattendedReady =>
       !unattendedEnabled ||
@@ -90,9 +87,6 @@ class ServerProfileStatus {
       bootstrapUrlIsDefault: json['bootstrap_url_is_default'] as bool? ?? true,
       useManagedServerProfile:
           json['use_managed_server_profile'] as bool? ?? false,
-      managedIdServer: json['managed_id_server'] as String? ?? '',
-      managedRelayServer: json['managed_relay_server'] as String? ?? '',
-      managedKey: json['managed_key'] as String? ?? '',
       manualIdServer: json['manual_id_server'] as String? ?? '',
       manualRelayServer: json['manual_relay_server'] as String? ?? '',
       manualKey: json['manual_key'] as String? ?? '',
@@ -312,10 +306,9 @@ void _showAndroidProvisionedServerSettings(
   final keyCtrl = TextEditingController();
 
   void updateControllers() {
-    idCtrl.text = useManaged ? status.managedIdServer : status.manualIdServer;
-    relayCtrl.text =
-        useManaged ? status.managedRelayServer : status.manualRelayServer;
-    keyCtrl.text = useManaged ? status.managedKey : status.manualKey;
+    idCtrl.text = useManaged ? '' : status.manualIdServer;
+    relayCtrl.text = useManaged ? '' : status.manualRelayServer;
+    keyCtrl.text = useManaged ? '' : status.manualKey;
   }
 
   updateControllers();
@@ -402,11 +395,16 @@ void _showAndroidProvisionedServerSettings(
                 value: useManaged,
                 onChanged: isInProgress ? null : toggleManaged,
               ),
-              field(translate('ID Server'), idCtrl, idError),
-              const SizedBox(height: 8),
-              field(translate('Relay Server'), relayCtrl, relayError),
-              const SizedBox(height: 8),
-              field('Key', keyCtrl, ''),
+              if (useManaged)
+                Text('${translate('Managed by administrator')} · '
+                    '${serverProfileConnectionLabel(status)}')
+              else ...[
+                field(translate('ID Server'), idCtrl, idError),
+                const SizedBox(height: 8),
+                field(translate('Relay Server'), relayCtrl, relayError),
+                const SizedBox(height: 8),
+                field('Key', keyCtrl, ''),
+              ],
               if (isInProgress)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
@@ -482,7 +480,9 @@ void _showManagedServerSettings(
 
 void showAndroidRemoteConfigurationStatus(
     OverlayDialogManager dialogManager, ServerProfileStatus status) {
-  final bootstrapUrlCtrl = TextEditingController(text: status.bootstrapUrl);
+  final bootstrapUrlCtrl =
+      TextEditingController(text: status.bootstrapUrlForEditing);
+  var editingBootstrapUrl = !status.bootstrapUrlIsDefault;
   var bootstrapUrlError = '';
   var bootstrapUrlBusy = false;
 
@@ -538,7 +538,9 @@ void showAndroidRemoteConfigurationStatus(
         if (save) {
           final refreshed = await getServerProfileStatus();
           if (refreshed != null) {
-            bootstrapUrlCtrl.text = refreshed.bootstrapUrl;
+            status = refreshed;
+            bootstrapUrlCtrl.text = refreshed.bootstrapUrlForEditing;
+            editingBootstrapUrl = !refreshed.bootstrapUrlIsDefault;
           }
         }
         showToast(translate('Successful'));
@@ -576,29 +578,49 @@ void showAndroidRemoteConfigurationStatus(
                   ),
                   if (status.configured) ...[
                     const SizedBox(height: 12),
-                    serverSettingsTextFormField(
-                      label: translate('Configuration URL'),
-                      controller: bootstrapUrlCtrl,
-                      errorMsg: bootstrapUrlError,
-                      enabled: !bootstrapUrlBusy,
-                    ),
+                    if (!editingBootstrapUrl) ...[
+                      valueRow(
+                          translate('Configuration URL'), translate('Default')),
+                      if (bootstrapUrlError.isNotEmpty)
+                        Text(bootstrapUrlError,
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.error)),
+                    ] else
+                      serverSettingsTextFormField(
+                        label: translate('Configuration URL'),
+                        controller: bootstrapUrlCtrl,
+                        errorMsg: bootstrapUrlError,
+                        enabled: !bootstrapUrlBusy,
+                      ),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        OutlinedButton(
-                          onPressed: bootstrapUrlBusy
-                              ? null
-                              : () => updateBootstrapUrl(save: false),
-                          child: Text(translate('Test')),
-                        ),
-                        ElevatedButton(
-                          onPressed: bootstrapUrlBusy
-                              ? null
-                              : () => updateBootstrapUrl(save: true),
-                          child: Text(translate('Save')),
-                        ),
+                        if (!editingBootstrapUrl)
+                          TextButton(
+                            onPressed: bootstrapUrlBusy
+                                ? null
+                                : () => setState(() {
+                                      editingBootstrapUrl = true;
+                                      bootstrapUrlError = '';
+                                    }),
+                            child: Text(translate('Change')),
+                          ),
+                        if (editingBootstrapUrl)
+                          OutlinedButton(
+                            onPressed: bootstrapUrlBusy
+                                ? null
+                                : () => updateBootstrapUrl(save: false),
+                            child: Text(translate('Test')),
+                          ),
+                        if (editingBootstrapUrl)
+                          ElevatedButton(
+                            onPressed: bootstrapUrlBusy
+                                ? null
+                                : () => updateBootstrapUrl(save: true),
+                            child: Text(translate('Save')),
+                          ),
                         TextButton(
                           onPressed: bootstrapUrlBusy
                               ? null

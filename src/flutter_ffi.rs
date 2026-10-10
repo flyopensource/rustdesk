@@ -1182,29 +1182,15 @@ pub fn main_get_server_profile_status() -> String {
         if status_num > 0 {
             status_num = 1;
         }
+        let (bootstrap_url, bootstrap_url_is_default) =
+            crate::android_provisioning::bootstrap_url_for_ui();
         serde_json::json!({
             "configured": crate::android_provisioning::is_configured(),
             "source": crate::android_provisioning::server_profile_source(),
             "status_num": status_num,
-            "id_server": config::Config::get_effective_server_option(
-                config::keys::OPTION_CUSTOM_RENDEZVOUS_SERVER,
-            ),
-            "relay_server": config::Config::get_effective_server_option(
-                config::keys::OPTION_RELAY_SERVER,
-            ),
-            "api_server": get_api_server(),
-            "bootstrap_url": crate::android_provisioning::bootstrap_url(),
-            "bootstrap_url_is_default": crate::android_provisioning::bootstrap_url_is_default(),
+            "bootstrap_url": bootstrap_url,
+            "bootstrap_url_is_default": bootstrap_url_is_default,
             "use_managed_server_profile": config::Config::use_managed_server_profile(),
-            "managed_id_server": config::Config::get_hidden_server_option(
-                config::keys::OPTION_CUSTOM_RENDEZVOUS_SERVER,
-            ),
-            "managed_relay_server": config::Config::get_hidden_server_option(
-                config::keys::OPTION_RELAY_SERVER,
-            ),
-            "managed_key": config::Config::get_hidden_server_option(
-                config::keys::OPTION_KEY,
-            ),
             "manual_id_server": config::Config::get_option(
                 config::keys::OPTION_CUSTOM_RENDEZVOUS_SERVER,
             ),

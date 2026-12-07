@@ -768,11 +768,15 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 title: Text(translate('Remote configuration status')),
                 description: AnimatedBuilder(
                   animation: gFFI.serverModel,
-                  builder: (context, child) => Text(
-                    androidRemoteConfigurationSummary(
-                      _serverProfileStatus,
-                      statusNum: gFFI.serverModel.connectStatus,
-                    ),
+                  builder: (context, child) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(androidRemoteConfigurationSummary(
+                        _serverProfileStatus,
+                        statusNum: gFFI.serverModel.connectStatus,
+                      )),
+                      if (_myId.isNotEmpty) Text('ID: $_myId'),
+                    ],
                   ),
                 ),
                 leading: const Icon(Icons.admin_panel_settings_outlined),
@@ -784,7 +788,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                     _serverProfileStatus = status;
                   });
                   showAndroidRemoteConfigurationStatus(
-                      gFFI.dialogManager, status);
+                      gFFI.dialogManager, status,
+                      deviceId: _myId);
                 }),
           if (!disabledSettings && !_hideNetwork && !_hideServer)
             SettingsTile(

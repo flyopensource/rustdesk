@@ -479,7 +479,8 @@ void _showManagedServerSettings(
 }
 
 void showAndroidRemoteConfigurationStatus(
-    OverlayDialogManager dialogManager, ServerProfileStatus status) {
+    OverlayDialogManager dialogManager, ServerProfileStatus status,
+    {required String deviceId}) {
   final bootstrapUrlCtrl =
       TextEditingController(text: status.bootstrapUrlForEditing);
   var editingBootstrapUrl = !status.bootstrapUrlIsDefault;
@@ -576,6 +577,11 @@ void showAndroidRemoteConfigurationStatus(
                     ),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
+                  if (deviceId.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: SelectableText('ID: $deviceId'),
+                    ),
                   if (status.configured) ...[
                     const SizedBox(height: 12),
                     if (!editingBootstrapUrl) ...[

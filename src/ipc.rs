@@ -969,6 +969,15 @@ async fn handle(data: Data, stream: &mut Connection) {
                     ));
                 } else if name == "rendezvous_servers" {
                     value = Some(Config::get_rendezvous_servers().join(","));
+                } else if name == "rendezvous-connections" {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    {
+                        value = Some(crate::desktop_connection_status::snapshot().to_string());
+                    }
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    {
+                        value = None;
+                    }
                 } else if name == "effective-server-key" {
                     value = Some(Config::get_effective_server_option("key"));
                 } else if name == "fingerprint" {

@@ -1330,6 +1330,16 @@ class _DesktopManagementState extends State<_DesktopManagement> {
               translate(status['profile_connected'] == true
                   ? 'Connected'
                   : 'Disconnected')),
+          for (final connection in
+              (status['rendezvous_connections'] as List? ?? const [])) ...[
+            statusRow('${translate('ID Server')} (${translate('Connected')})',
+                '${connection['id_server']} (${connection['transport']})'),
+            statusRow('Local Port', connection['local_port']?.toString() ?? '-'),
+          ],
+          if ((status['rendezvous_connections'] as List? ?? const []).isEmpty) ...[
+            statusRow('${translate('ID Server')} (${translate('Connected')})', '-'),
+            statusRow('Local Port', '-'),
+          ],
           statusRow('Version',
               '${status['received_revision'] ?? 0}/${status['applied_revision'] ?? 0}/$failedRevision'),
           statusRow('Password', passwordStatus()),

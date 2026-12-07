@@ -1264,8 +1264,19 @@ pub fn main_save_provisioning_config_url(url: String, restore_default: bool) -> 
 pub fn main_get_desktop_management_status() -> String {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        serde_json::to_string(&crate::desktop_provisioning::safe_status())
-            .unwrap_or_else(|error| serde_json::json!({ "error": error.to_string() }).to_string())
+        let mut status = crate::desktop_provisioning::safe_status();
+        status["rendezvous_connections"] = match crate::ipc::get_config("rendezvous-connections") {
+            Ok(Some(value)) => serde_json::from_str(&value).unwrap_or_else(|error| {
+                log::debug!("Invalid rendezvous connection status: {error}");
+                serde_json::json!([])
+            }),
+            Ok(None) => serde_json::json!([]),
+            Err(error) => {
+                log::debug!("Failed to read rendezvous connection status: {error}");
+                serde_json::json!([])
+            }
+        };
+        status.to_string()
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {

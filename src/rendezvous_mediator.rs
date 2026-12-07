@@ -405,6 +405,12 @@ impl RendezvousMediator {
             log::info!("start udp: {host}");
         }
         let (mut socket, mut addr) = new_udp_for(&host, CONNECT_TIMEOUT).await?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let mut connection_status = crate::desktop_connection_status::ConnectionStatus::new(
+            &host,
+            "UDP",
+            socket.local_addr(),
+        );
         let mut rz = Self {
             addr: addr.clone(),
             host: host.clone(),
@@ -428,6 +434,8 @@ impl RendezvousMediator {
         let mut ema_latency = 0;
         loop {
             let mut update_latency = || {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                connection_status.connected();
                 last_register_resp = Some(Instant::now());
                 fails = 0;
                 reg_timeout = MIN_REG_TIMEOUT;
@@ -505,6 +513,10 @@ impl RendezvousMediator {
                     if timeout || (last_register_sent.is_none() && expired) {
                         if timeout {
                             fails += 1;
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            if fails >= MAX_FAILS1 {
+                                connection_status.disconnected();
+                            }
                             if fails >= MAX_FAILS2 {
                                 Config::update_latency(&host, -1);
                                 old_latency = 0;
@@ -513,6 +525,8 @@ impl RendezvousMediator {
                                     // old UDP socket not work any more after network recover
                                     if let Some((s, new_addr)) = socket_client::rebind_udp_for(&rz.host).await? {
                                         socket = s;
+                                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                                        connection_status.set_local_addr(socket.local_addr());
                                         rz.addr = new_addr.clone();
                                         addr = new_addr;
                                     }
@@ -648,6 +662,12 @@ impl RendezvousMediator {
         let mut conn = connect_tcp(host.clone(), CONNECT_TIMEOUT).await?;
         let key = crate::get_key(true).await;
         crate::secure_tcp(&mut conn, &key).await?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let connection_status = crate::desktop_connection_status::ConnectionStatus::new(
+            &host,
+            "TCP",
+            Some(conn.local_addr()),
+        );
         let mut rz = Self {
             addr: conn.local_addr().into_target_addr()?,
             host: host.clone(),
@@ -662,6 +682,8 @@ impl RendezvousMediator {
         Config::set_host_key_confirmed(&rz.host_prefix, false);
         loop {
             let mut update_latency = || {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                connection_status.connected();
                 let latency = last_register_sent
                     .map(|x| x.elapsed().as_micros() as i64)
                     .unwrap_or(0);

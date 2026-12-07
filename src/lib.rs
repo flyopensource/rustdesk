@@ -45,6 +45,8 @@ mod android_provisioning;
 mod desktop_enrollment_token;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop_provisioning;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod desktop_connection_status;
 #[cfg(not(target_os = "ios"))]
 mod clipboard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

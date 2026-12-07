@@ -714,6 +714,8 @@ impl InvokeUiSession for FlutterHandler {
                     &status.codec_format.map_or(NULL, |it| it.to_string()),
                 ),
                 ("chroma", &status.chroma.map_or(NULL, |it| it.to_string())),
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                ("connection_endpoint", &status.connection_endpoint.unwrap_or_default()),
             ],
             &[],
         );

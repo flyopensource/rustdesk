@@ -3890,6 +3890,7 @@ class QualityMonitorData {
   String? targetBitrate;
   String? codecFormat;
   String? chroma;
+  String? connectionEndpoint;
 }
 
 class QualityMonitorModel with ChangeNotifier {
@@ -3963,6 +3964,11 @@ class QualityMonitorModel with ChangeNotifier {
       }
       if (evt.containsKey('chroma') && (evt['chroma'] as String).isNotEmpty) {
         _data.chroma = evt['chroma'];
+      }
+      if (isDesktop &&
+          evt.containsKey('connection_endpoint') &&
+          (evt['connection_endpoint'] as String).isNotEmpty) {
+        _data.connectionEndpoint = evt['connection_endpoint'];
       }
       notifyListeners();
     } catch (e) {

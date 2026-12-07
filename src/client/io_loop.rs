@@ -180,6 +180,11 @@ impl<T: InvokeUiSession> Remote<T> {
             }
         };
 
+        #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+        self.handler.update_quality_status(QualityStatus {
+            connection_endpoint: Some("-".to_owned()),
+            ..Default::default()
+        });
         let mut received = false;
         let conn_type = if self.handler.is_file_transfer() {
             ConnType::FILE_TRANSFER
@@ -396,6 +401,10 @@ impl<T: InvokeUiSession> Remote<T> {
                                 Some(self.video_format.clone())
                             };
                             self.handler.update_quality_status(QualityStatus {
+                                #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+                                connection_endpoint: Some(super::connection_endpoint::connection_endpoint(
+                                    &peer, kcp.as_ref().and_then(crate::kcp_stream::KcpStream::peer_addr), direct,
+                                ).await),
                                 speed: Some(speed),
                                 fps,
                                 chroma,
@@ -438,6 +447,14 @@ impl<T: InvokeUiSession> Remote<T> {
             .lock()
             .unwrap()
             .set_disconnected(round);
+
+        #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+        if _set_disconnected_ok {
+            self.handler.update_quality_status(QualityStatus {
+                connection_endpoint: Some("-".to_owned()),
+                ..Default::default()
+            });
+        }
 
         #[cfg(not(target_os = "ios"))]
         if self.handler.is_default() && _set_disconnected_ok {

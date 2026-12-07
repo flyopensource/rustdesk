@@ -17,6 +17,8 @@ use std::{net::SocketAddr, sync::Arc};
 pub struct KcpStream {
     endpoint: KcpEndpoint,
     conn_id: ConnId,
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    peer_addr: Option<SocketAddr>,
     stop_sender: Option<oneshot::Sender<()>>,
 }
 
@@ -48,6 +50,11 @@ impl KcpStream {
     /// endpoint pings an idle peer often enough that silence here means the peer, not quiet.
     pub fn peer_silent_for(&self) -> Option<std::time::Duration> {
         self.endpoint.peer_silent_for(&self.conn_id)
+    }
+
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    pub(crate) fn peer_addr(&self) -> Option<SocketAddr> {
+        self.peer_addr
     }
 
     fn create_framed(stream: stream::KcpStream, local_addr: Option<SocketAddr>) -> Stream {
@@ -89,6 +96,8 @@ impl KcpStream {
                     endpoint,
                     conn_id,
                     stop_sender: Some(stop_sender),
+                    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+                    peer_addr: udp_socket.peer_addr().ok(),
                 },
                 Self::create_framed(stream, udp_socket.local_addr().ok()),
             ))
@@ -121,6 +130,8 @@ impl KcpStream {
                     endpoint,
                     conn_id,
                     stop_sender: Some(stop_sender),
+                    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+                    peer_addr: udp_socket.peer_addr().ok(),
                 },
                 Self::create_framed(stream, udp_socket.local_addr().ok()),
             ))

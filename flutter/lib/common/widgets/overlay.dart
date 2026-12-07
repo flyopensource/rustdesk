@@ -596,6 +596,11 @@ class QualityMonitor extends StatelessWidget {
                     children: [
                       _row("Speed", qualityMonitorModel.data.speed ?? '-'),
                       _row("FPS", qualityMonitorModel.data.fps ?? '-'),
+                      if (isDesktop)
+                        SelectableText(
+                          qualityMonitorModel.data.connectionEndpoint ?? '-',
+                          style: const TextStyle(color: Colors.white),
+                        ),
                       // let delay be 0 if fps is 0
                       _row(
                           "Delay",

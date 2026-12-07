@@ -101,6 +101,8 @@ mod audio_playback_recovery;
 mod audio_state_tests;
 pub mod file_trait;
 pub mod helper;
+#[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+mod connection_endpoint;
 pub mod io_loop;
 pub mod screenshot;
 

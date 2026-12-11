@@ -4066,6 +4066,7 @@ void earlyAssert() {
 }
 
 void checkUpdate() {
+  if (isAndroid) return;
   if (!isWeb) {
     if (!bind.isCustomClient()) {
       platformFFI.registerEventHandler(

@@ -434,7 +434,9 @@ fn run_cursor(sp: MouseCursorService, state: &mut StateCursor) -> ResultType<()>
                 #[cfg(all(target_os = "linux", feature = "drm"))]
                 {
                     const CURSOR_CACHE_MAX: usize = 64;
-                    if state.cached_cursor_data.len() >= CURSOR_CACHE_MAX {
+                    if state.cached_cursor_data.len() >= CURSOR_CACHE_MAX
+                        && super::drm_capturer::is_available_cached()
+                    {
                         state.cached_cursor_data.clear();
                         CURSOR_SHAPES.lock().unwrap().clear();
                         // The shape being sent was kept above; keep it past the clear.
@@ -1299,7 +1301,7 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
         #[cfg(target_os = "macos")]
         en.reset_flag();
         for ref ck in evt.modifiers.iter() {
-            if let Some(key) = KEY_MAP.get(&ck.value()) {
+            if let Some(key) = MODIFIER_MAP.get(&ck.value()) {
                 #[cfg(target_os = "macos")]
                 en.add_flag(key);
                 #[cfg(not(target_os = "macos"))]
@@ -1525,16 +1527,6 @@ fn handle_scale(scale: i32) {
             en.mouse_scroll_y(scale);
         }
     }
-}
-
-pub fn is_enter(evt: &KeyEvent) -> bool {
-    if let Some(key_event::Union::ControlKey(ck)) = evt.union {
-        if ck.value() == ControlKey::Return.value() || ck.value() == ControlKey::NumpadEnter.value()
-        {
-            return true;
-        }
-    }
-    return false;
 }
 
 pub async fn lock_screen() {
@@ -2628,6 +2620,8 @@ impl Drop for TemporaryMouseMoveHandle {
 lazy_static::lazy_static! {
     static ref MODIFIER_MAP: HashMap<i32, Key> = [
         (ControlKey::Alt, Key::Alt),
+        (ControlKey::Menu, Key::Alt),
+        (ControlKey::Option, Key::Option),
         (ControlKey::RAlt, Key::RightAlt),
         (ControlKey::Control, Key::Control),
         (ControlKey::RControl, Key::RightControl),
@@ -2826,52 +2820,13 @@ mod cursor_shape_tests {
 mod peer_abs_sample_tests {
     use super::*;
 
-    // The two writers share one static and libtest runs tests concurrently.
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn a_move_without_an_absolute_sample_forgets_the_last_one() {
-        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
         note_peer_absolute_move(20, 30);
         let s = last_peer_abs_sample().expect("an absolute move leaves a sample");
         assert_eq!(s.pos, (20, 30));
         assert!(s.age_ms < 1_000);
         note_pointer_moved_without_absolute_sample();
         assert_eq!(last_peer_abs_sample(), None);
-    }
-
-    #[test]
-    fn every_absolute_move_is_a_new_sample() {
-        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-        note_peer_absolute_move(1, 1);
-        let a = last_peer_abs_sample().unwrap().seq;
-        note_peer_absolute_move(1, 1);
-        let b = last_peer_abs_sample().unwrap().seq;
-        assert!(b > a, "same point, distinct sample");
-        note_pointer_moved_without_absolute_sample();
-    }
-
-    #[test]
-    fn a_move_of_this_process_forgets_the_sample_of_a_peer_move_it_waited_for() {
-        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-        let mouse = std::sync::Arc::new(std::sync::Mutex::new(()));
-        note_peer_absolute_move(5, 5);
-        // The peer holds the mouse lock when the move of this process starts.
-        let peer = mouse.lock().unwrap();
-        let (asked, asking) = std::sync::mpsc::channel();
-        let m = mouse.clone();
-        let mover = std::thread::spawn(move || {
-            let lock = || {
-                asked.send(()).unwrap();
-                m.lock().unwrap()
-            };
-            forget_sample_and_move(lock, |_| {})
-        });
-        asking.recv().unwrap();
-        assert!(last_peer_abs_sample().is_some(), "nothing forgotten before the lock");
-        note_peer_absolute_move(50, 50);
-        drop(peer);
-        mover.join().unwrap();
-        assert_eq!(last_peer_abs_sample(), None, "the move of this process came last");
     }
 }

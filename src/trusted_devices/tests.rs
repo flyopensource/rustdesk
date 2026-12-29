@@ -112,9 +112,25 @@ async fn password_and_configuration_revocation_gate_real_persisted_grants() {
         .unwrap();
     assert!(!is_trusted(&token).await);
     service_operations_share_and_revoke_persisted_grants().await;
+    managed_password_changes_revoke_grants().await;
     recovery::service_sync_preserves_grants_and_revocations().await;
     unavailable_grants_keep_password_totp_available().await;
     password_write_failure_is_reported().await;
+}
+
+async fn managed_password_changes_revoke_grants() {
+    let token = begin_enrollment()
+        .await
+        .finish(DeviceInfo::default())
+        .await
+        .unwrap();
+    assert!(is_trusted(&token).await);
+    assert!(config::set_managed_password("new-managed-password".into())
+        .await
+        .unwrap());
+    assert!(configuration::devices().await.is_empty());
+    assert!(config::set_managed_password(PASSWORD.into()).await.unwrap());
+    assert!(!is_trusted(&token).await);
 }
 
 async fn password_write_failure_is_reported() {

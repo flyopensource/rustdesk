@@ -243,9 +243,19 @@ pub fn set_password(value: &str) -> ResultType<bool> {
 }
 
 pub fn changes_password(value: &str) -> bool {
-    if Config::is_disable_change_permanent_password() {
-        return false;
-    }
+    !Config::is_disable_change_permanent_password() && changes_managed_password(value)
+}
+
+pub async fn set_managed_password(value: String) -> ResultType<bool> {
+    update_auth(changes_managed_password(&value), move || {
+        change(changes_managed_password(&value), || {
+            Ok(Config::set_managed_permanent_password(&value))
+        })
+    })
+    .await
+}
+
+fn changes_managed_password(value: &str) -> bool {
     let (password, salt) = Config::get_local_permanent_password_storage_and_salt();
     // Match the setter's no-op cases; existing local passwords are re-encrypted.
     if !password.is_empty() {

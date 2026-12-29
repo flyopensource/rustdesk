@@ -662,6 +662,7 @@ class _PermissionCheckerState extends State<PermissionChecker> {
             enabled: !permissionChangeLocked,
           ),
           if (isAndroid &&
+              !androidUnattendedEnabled &&
               !bind.isDisableSettings() &&
               !bind.isOutgoingOnly() &&
               bind.mainGetBuildinOption(key: kOptionHideSecuritySetting) != 'Y')

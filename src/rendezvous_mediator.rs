@@ -2009,6 +2009,7 @@ mod tests {
             host: host.to_string(),
             host_prefix: String::new(),
             keep_alive: 0,
+            managed_profile_generation: 0,
         };
         let now = Instant::now();
         super::remember_reported_relay("reported-relay.example", now);

@@ -1085,7 +1085,12 @@ async fn handle(data: Data, stream: &mut Connection) {
                     let ack = if updated { "Y" } else { "N" }.to_owned();
                     allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
                 } else if name == "managed-permanent-password" {
-                    updated = Config::set_managed_permanent_password(&value);
+                    updated = crate::trusted_devices::config::set_managed_password(value)
+                        .await
+                        .unwrap_or_else(|error| {
+                            log::error!("Managed password change rejected: {error}");
+                            false
+                        });
                     let ack = if updated { "Y" } else { "N" }.to_owned();
                     allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
                 } else if name == "salt" {

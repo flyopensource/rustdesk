@@ -501,7 +501,9 @@ class ServerModel with ChangeNotifier {
       if (isAndroid) {
         try {
           await AndroidDocuments.requireLogFolder();
-          await showAndroidFileTransferSetup(gFFI);
+          if (!androidUnattendedEnabled) {
+            await showAndroidFileTransferSetup(gFFI);
+          }
         } catch (_) {
           debugPrint('Folder setup failed; continuing service startup');
         }

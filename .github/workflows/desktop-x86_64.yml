@@ -8,6 +8,10 @@ on:
         required: true
         default: desktop
         type: string
+      linux-deb-only:
+        description: Build only the Linux x86_64 DEB and upload it to Actions without publishing a release
+        type: boolean
+        default: false
       build-appimage:
         description: Build and publish Linux AppImage
         type: boolean
@@ -21,7 +25,9 @@ jobs:
     uses: ./.github/workflows/flutter-build.yml
     secrets: inherit
     with:
-      upload-artifact: true
+      # The x86_64 DEB is uploaded to Actions even when release publishing is disabled.
+      upload-artifact: ${{ !inputs.linux-deb-only }}
+      linux-deb-only: ${{ inputs.linux-deb-only }}
       upload-tag: ${{ inputs.release-tag }}
       desktop-only: true
       build-appimage: ${{ inputs.build-appimage }}

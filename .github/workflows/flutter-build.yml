@@ -12,6 +12,9 @@ on:
       desktop-only:
         type: boolean
         default: false
+      linux-deb-only:
+        type: boolean
+        default: false
       build-appimage:
         type: boolean
         default: false
@@ -175,6 +178,7 @@ jobs:
       use-cache: ${{ !inputs.upload-artifact }}
 
   build-RustDeskTempTopMostWindow:
+    if: ${{ !inputs.linux-deb-only }}
     needs: [validate-update-metadata-keys]
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
     strategy:
@@ -189,6 +193,7 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
+    if: ${{ !inputs.linux-deb-only }}
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
@@ -976,6 +981,7 @@ jobs:
 
 
   build-for-macOS:
+    if: ${{ !inputs.linux-deb-only }}
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -2371,6 +2377,10 @@ jobs:
             for name in rustdesk*??.deb; do
               mv "$name" "${name%%.deb}-${{ matrix.job.arch }}.deb"
             done
+
+            if [[ "${{ inputs.linux-deb-only }}" == "true" ]]; then
+              exit 0
+            fi
 
             # The rpm must carry libdrmtap, and must not inherit its glibc requirement: the spec
             # excludes /usr/lib/rustdesk from auto-requires, so hosts whose glibc is older than the

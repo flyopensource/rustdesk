@@ -1820,6 +1820,11 @@ class FfiModel with ChangeNotifier {
       if (isOn) {
         var privacyModeImpl = await bind.sessionGetOption(
             sessionId: sessionId, arg: 'privacy-mode-impl-key');
+        // The peer may have exited privacy or reconnected during the lookup.
+        if (!bind.sessionGetToggleOptionSync(
+            sessionId: sessionId, arg: 'privacy-mode')) {
+          return;
+        }
         // For compatibility, version < 1.2.4, the default value is 'privacy_mode_impl_mag'.
         final initDefaultPrivacyMode = 'privacy_mode_impl_mag';
         PrivacyModeState.find(peerId).value =

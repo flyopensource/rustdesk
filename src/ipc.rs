@@ -1324,7 +1324,9 @@ async fn handle(data: Data, stream: &mut Connection) {
                 #[cfg(target_os = "linux")]
                 {
                     let v = if opt.is_empty() {
-                        if scrap::wayland::pipewire::is_rdp_session_hold() {
+                        if scrap::wayland::pipewire::is_rdp_session_hold()
+                            || scrap::wayland::pipewire::has_privacy_selection()
+                        {
                             "fake token".to_string()
                         } else {
                             "".to_owned()
@@ -1336,6 +1338,8 @@ async fn handle(data: Data, stream: &mut Connection) {
                 }
             } else if value == "clear" {
                 set_local_option(key.clone(), "".to_owned());
+                #[cfg(target_os = "linux")]
+                scrap::wayland::pipewire::forget_privacy_selection();
                 // The session slot is held while a portal request waits for the user, and this ipc
                 // listener runs on one thread: wait for the slot off it, then close what the
                 // request brings back.

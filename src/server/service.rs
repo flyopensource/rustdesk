@@ -233,8 +233,24 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
     }
 
     pub fn send_video_frame_shared(&self, msg: Arc<Message>) -> HashSet<i32> {
+        // Both encoded frames and static refreshes go through this path.
+        // Closing other connections is asynchronous, so restrict delivery here too.
+        #[cfg(target_os = "linux")]
+        let owner = crate::privacy_mode::get_privacy_mode_conn_id().unwrap_or_default();
         let mut conn_ids = HashSet::new();
         let mut lock = self.0.write().unwrap();
+        #[cfg(target_os = "linux")]
+        if owner != crate::privacy_mode::INVALID_PRIVACY_MODE_CONN_ID
+            && lock
+                .name
+                .starts_with(video_service::VideoSource::Monitor.service_name_prefix())
+        {
+            if let Some(sub) = lock.subscribes.get_mut(&owner) {
+                sub.send(msg);
+                conn_ids.insert(owner);
+            }
+            return conn_ids;
+        }
         for s in lock.subscribes.values_mut() {
             s.send(msg.clone());
             conn_ids.insert(s.id());
@@ -355,4 +371,39 @@ impl<T: Subscriber + From<ConnInner>> Drop for ServiceSwap<T> {
     fn drop(&mut self) {
         (self.0).0.write().unwrap().swap_new_subscribes();
     }
+}
+
+#[cfg(all(test, target_os = "linux", feature = "drm"))]
+#[tokio::test]
+#[ignore = "Requires a private KDE Wayland session with DRM configured and PipeWire fallback"]
+async fn privacy_filters_monitor_frames_during_late_login() {
+    use super::privacy_capture::{self, Monitor};
+    use crate::privacy_mode;
+    use tokio::sync::mpsc;
+
+    assert!(crate::platform::linux::drm_capture_enabled());
+    assert!(privacy_mode::turn_on_privacy(privacy_mode::linux::IMPL, 11, None)
+        .await
+        .unwrap()
+        .is_err());
+    let _fallback = Monitor::pipewire();
+    assert!(privacy_capture::prepare().unwrap().is_none());
+    let monitor = GenericService::new("monitor0".into(), false);
+    let (tx, mut owner) = mpsc::unbounded_channel();
+    monitor.on_subscribe(ConnInner::new(11, None, Some(tx)));
+    assert!(privacy_mode::turn_on_privacy(privacy_mode::linux::IMPL, 11, None)
+        .await
+        .unwrap()
+        .unwrap());
+    assert!(!privacy_mode::privacy_screen_lost(11));
+    let (tx, mut late) = mpsc::unbounded_channel();
+    monitor.on_subscribe(ConnInner::new(12, None, Some(tx)));
+    let mut msg = Message::new();
+    msg.set_video_frame(VideoFrame::default());
+    assert_eq!(monitor.send_video_frame(msg.clone()), HashSet::from([11]));
+    assert!(owner.try_recv().is_ok());
+    assert!(late.try_recv().is_err());
+    privacy_mode::turn_off_privacy(11, None).unwrap().unwrap();
+    assert_eq!(monitor.send_video_frame(msg), HashSet::from([11, 12]));
+    assert!(late.try_recv().is_ok());
 }

@@ -411,10 +411,10 @@ pub struct Connection<'a> {
     block_input: bool,
     privacy_mode: bool,
     // Dropping the receiver cancels the pending activation.
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
     privacy_preparation: Option<(
         String,
-        hbb_common::tokio::sync::oneshot::Receiver<ResultType<Option<u32>>>,
+        hbb_common::tokio::sync::oneshot::Receiver<ResultType<Option<privacy_mode::PreparedDisplay>>>,
     )>,
     control_permissions: Option<ControlPermissions>,
     last_test_delay: Option<Instant>,
@@ -654,7 +654,7 @@ impl Connection<'_> {
             recording: Self::permission(keys::OPTION_ENABLE_RECORD_SESSION, &control_permissions),
             block_input: Self::permission(keys::OPTION_ENABLE_BLOCK_INPUT, &control_permissions),
             privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
             privacy_preparation: None,
             control_permissions,
             last_test_delay: None,
@@ -934,7 +934,7 @@ impl Connection<'_> {
                                 conn.block_input = enabled;
                                 conn.send_permission(Permission::BlockInput, enabled).await;
                             } else if &name == "privacy_mode" {
-                                #[cfg(windows)]
+                                #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
                                 if !enabled {
                                     conn.privacy_preparation = None;
                                 }
@@ -1010,7 +1010,7 @@ impl Connection<'_> {
                             }
                         }
                         ipc::Data::PrivacyModeState((_, state, impl_key)) => {
-                            #[cfg(windows)]
+                            #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
                             conn.privacy_preparation.take();
                             let msg_out = match state {
                                 privacy_mode::PrivacyModeState::OffSucceeded => {
@@ -1251,9 +1251,16 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
+                    #[cfg(target_os = "linux")]
+                    if conn.is_authed_remote_conn() && privacy_mode::privacy_screen_lost(id) {
+                        conn.send(crate::common::make_privacy_mode_msg(
+                            back_notification::PrivacyModeState::PrvOffUnknown,
+                            privacy_mode::linux::IMPL.to_owned(),
+                        )).await;
+                    }
                     #[cfg(windows)]
                     conn.portable_check();
-                    #[cfg(windows)]
+                    #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
                     if let Some((impl_key, _)) = conn.privacy_preparation.as_ref() {
                         let impl_key = impl_key.clone();
                         conn.turn_on_privacy(impl_key).await;
@@ -1312,6 +1319,8 @@ impl Connection<'_> {
             conn.try_empty_file_clipboard();
         }
 
+        // KDE ends privacy in on_close, including transport failures.
+        #[cfg(not(target_os = "linux"))]
         if let Some(video_privacy_conn_id) = privacy_mode::get_privacy_mode_conn_id() {
             if video_privacy_conn_id == id {
                 let _ = Self::turn_off_privacy_to_msg(id, String::new());
@@ -2027,6 +2036,13 @@ impl Connection<'_> {
             self.tx_from_authed.clone(),
             self.lr.clone(),
         ));
+        // A login may have waited for local approval while privacy was enabled.
+        // Register first: activation either sees this connection or this check
+        // sees the owner. Never hold AUTHED_CONNS while checking privacy.
+        #[cfg(target_os = "linux")]
+        if self.is_authed_remote_conn() && !self.check_privacy_mode_on().await {
+            return false;
+        }
         self.session_last_recv_time = SESSIONS
             .lock()
             .unwrap()
@@ -2072,6 +2088,12 @@ impl Connection<'_> {
         {
             if crate::platform::current_is_wayland() {
                 platform_additions.insert("is_wayland".into(), json!(true));
+                if privacy_mode::is_privacy_mode_supported() {
+                    platform_additions.insert(
+                        "supported_privacy_mode_impl".into(),
+                        json!(privacy_mode::get_supported_privacy_mode_impl()),
+                    );
+                }
             }
         }
         #[cfg(target_os = "windows")]
@@ -5337,11 +5359,11 @@ impl Connection<'_> {
 
     // Return while pending instead of awaiting here: the connection must keep
     // processing remote input and video while its timer polls for completion.
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
     fn poll_privacy_preparation(
         &mut self,
         impl_key: &str,
-    ) -> ResultType<std::task::Poll<Option<u32>>> {
+    ) -> ResultType<std::task::Poll<Option<privacy_mode::PreparedDisplay>>> {
         use hbb_common::tokio::sync::oneshot::error::TryRecvError;
         use std::task::Poll;
         if matches!(&self.privacy_preparation, Some((key, _)) if key != impl_key) {
@@ -5356,8 +5378,11 @@ impl Connection<'_> {
             self.privacy_preparation = None;
             return result.map(Poll::Ready);
         }
-        self.privacy_preparation = privacy_mode::prepare_virtual_display(impl_key, self.inner.id)?
-            .map(|receiver| (impl_key.to_owned(), receiver));
+        #[cfg(windows)]
+        let pending = privacy_mode::prepare_virtual_display(impl_key, self.inner.id)?;
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        let pending = super::privacy_capture::prepare()?;
+        self.privacy_preparation = pending.map(|receiver| (impl_key.to_owned(), receiver));
         Ok(if self.privacy_preparation.is_some() {
             Poll::Pending
         } else {
@@ -5367,7 +5392,7 @@ impl Connection<'_> {
 
     async fn turn_on_privacy(&mut self, impl_key: String) {
         if !self.is_authed_remote_conn() || !self.privacy_mode {
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
             self.privacy_preparation.take();
             let msg_out = crate::common::make_privacy_mode_msg(
                 back_notification::PrivacyModeState::PrvOnFailedDenied,
@@ -5377,7 +5402,7 @@ impl Connection<'_> {
             return;
         }
 
-        #[cfg(windows)]
+        #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
         let prepared_display = match self.poll_privacy_preparation(&impl_key) {
             Ok(std::task::Poll::Pending) => return,
             Ok(std::task::Poll::Ready(display)) => display,
@@ -5424,7 +5449,7 @@ impl Connection<'_> {
             let turn_on_res = privacy_mode::turn_on_privacy(
                 &impl_key,
                 self.inner.id,
-                #[cfg(windows)]
+                #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
                 prepared_display,
             )
             .await;
@@ -5486,7 +5511,7 @@ impl Connection<'_> {
     }
 
     async fn turn_off_privacy(&mut self, impl_key: String) {
-        #[cfg(windows)]
+        #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
         if self.privacy_preparation.take().is_some() && !privacy_mode::is_in_privacy_mode() {
             // The worker cleans up preparation. Restoring an inactive Mode 2 here
             // would unplug all virtual displays and race that cleanup.
@@ -5547,7 +5572,7 @@ impl Connection<'_> {
             return;
         }
         self.closed = true;
-        #[cfg(windows)]
+        #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
         self.privacy_preparation.take();
         // If voice A,B -> C, and A,B has voice call
         // B disconnects, C will reset the voice call input.
@@ -5560,6 +5585,20 @@ impl Connection<'_> {
         // But it's not necessary now and we have to consider two audio services(client, server).
         crate::audio_service::set_voice_call_input_device(None, true);
         log::info!("#{} Connection closed: {}", self.inner.id(), reason);
+        // The KDE cover owns the lock handshake, even when a send error skips
+        // the ordinary lock-after-session setting. Never also inject Meta+L.
+        #[cfg(target_os = "linux")]
+        if self.is_authed_remote_conn()
+            && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
+        {
+            if let Some(Err(error)) = privacy_mode::turn_off_privacy(
+                self.inner.id(),
+                Some(privacy_mode::PrivacyModeState::OffByPeer),
+            ) {
+                log::error!("Failed to end KDE privacy session: {error}");
+            }
+            self.lock_after_session_end = false;
+        }
         if lock
             && self.lock_after_session_end
             && self.keyboard

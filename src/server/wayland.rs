@@ -776,7 +776,10 @@ pub(super) fn get_capturer_for_display(
     // gives up after its attempts, so if EVERY gate were cache-only a --server that started
     // before the root service would never see DRM again for the rest of its life.
     #[cfg(feature = "drm")]
-    if super::drm_capturer::is_available() {
+    if crate::privacy_mode::is_in_privacy_mode() && super::privacy_capture::active().is_none() {
+        // Keep using the existing portal when a fallback capturer is rebuilt under the cover.
+        ensure_pipewire_inited()?;
+    } else if super::drm_capturer::is_available() {
         match super::drm_capturer::get_capturer_info(display_idx) {
             Ok(info) => return Ok(info),
             Err(e) => {
@@ -906,6 +909,8 @@ pub(super) fn get_capturer_for_display(
                 privacy_mode_id: 0,
                 _capturer_privacy_mode_id: 0,
                 capturer: Box::new(cap_display_info.capturer.clone()),
+                #[cfg(feature = "drm")]
+                _monitor: Some(super::privacy_capture::Monitor::pipewire()),
             })
         }
     } else {

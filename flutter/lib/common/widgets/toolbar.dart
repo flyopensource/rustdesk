@@ -88,6 +88,8 @@ bool _isWindowsMode1PrivacyImpl(String privacyModeImpl) {
 // https://webrtc.googlesource.com/src/+/1845922d5a1bf9c27deeffb4a8c8daea124434c1/modules/desktop_capture/win/screen_capturer_win_magnifier.cc
 bool allowDisplaySwitchInPrivacyMode(PeerInfo pi, String privacyModeImpl) {
   return pi.platform == kPeerPlatformMacOS ||
+      (pi.platform == kPeerPlatformLinux &&
+          privacyModeImpl == 'privacy_mode_impl_kde') ||
       (pi.platform == kPeerPlatformWindows &&
           _isWindowsMode1PrivacyImpl(privacyModeImpl) &&
           versionCmp(pi.version, '1.4.8') >= 0);

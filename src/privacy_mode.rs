@@ -25,6 +25,8 @@ pub mod win_topmost_window;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "linux")]
+pub mod linux;
 
 #[cfg(windows)]
 mod win_virtual_display;
@@ -50,18 +52,30 @@ pub enum PrivacyModeState {
     OffUnknown,
 }
 
+#[cfg(windows)]
+pub type PreparedDisplay = u32;
+#[cfg(all(target_os = "linux", feature = "drm"))]
+pub use crate::server::privacy_capture::Prepared as PreparedDisplay;
+
 pub trait PrivacyMode: Sync + Send {
     fn is_async_privacy_mode(&self) -> bool;
 
     fn init(&self) -> ResultType<()>;
     fn clear(&mut self);
-    fn turn_on_privacy(&mut self, conn_id: i32) -> ResultType<bool>;
+    fn turn_on_privacy(
+        &mut self,
+        conn_id: i32,
+        #[cfg(all(target_os = "linux", feature = "drm"))] prepared: Option<PreparedDisplay>,
+    ) -> ResultType<bool>;
     fn turn_off_privacy(&mut self, conn_id: i32, state: Option<PrivacyModeState>)
         -> ResultType<()>;
 
     fn pre_conn_id(&self) -> i32;
 
     fn get_impl_key(&self) -> &str;
+
+    #[cfg(target_os = "linux")]
+    fn privacy_screen_lost(&mut self) -> bool;
 
     #[cfg(windows)]
     fn add_prepared_virtual_display(&mut self, _index: u32) -> ResultType<()> {
@@ -125,7 +139,15 @@ lazy_static::lazy_static! {
             {
                 macos::PRIVACY_MODE_IMPL.to_owned()
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "linux")]
+            {
+                if linux::supported() {
+                    linux::IMPL.to_owned()
+                } else {
+                    String::new()
+                }
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             {
                 "".to_owned()
             }
@@ -151,6 +173,10 @@ lazy_static::lazy_static! {
     static ref PRIVACY_MODE_CREATOR: Arc<Mutex<HashMap<&'static str, PrivacyModeCreator>>> = {
         #[cfg(not(windows))]
         let mut map: HashMap<&'static str, PrivacyModeCreator> = HashMap::new();
+        #[cfg(target_os = "linux")]
+        if !DEFAULT_PRIVACY_MODE_IMPL.is_empty() {
+            map.insert(linux::IMPL, |_| Box::new(linux::KdePrivacy::default()));
+        }
         #[cfg(target_os = "macos")]
         {
             map.insert(macos::PRIVACY_MODE_IMPL, |impl_key: &str| {
@@ -258,7 +284,8 @@ pub fn prepare_virtual_display(
 pub async fn turn_on_privacy(
     impl_key: &str,
     conn_id: i32,
-    #[cfg(windows)] prepared_display: Option<u32>,
+    #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
+    prepared_display: Option<PreparedDisplay>,
 ) -> Option<ResultType<bool>> {
     #[cfg(windows)]
     if get_supported_impl(impl_key) == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
@@ -270,7 +297,7 @@ pub async fn turn_on_privacy(
         turn_on_privacy_async(
             impl_key.to_string(),
             conn_id,
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
             prepared_display,
         )
         .await
@@ -278,7 +305,7 @@ pub async fn turn_on_privacy(
         turn_on_privacy_sync(
             impl_key,
             conn_id,
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
             prepared_display,
         )
     }
@@ -297,14 +324,15 @@ fn is_async_privacy_mode() -> bool {
 async fn turn_on_privacy_async(
     impl_key: String,
     conn_id: i32,
-    #[cfg(windows)] prepared_display: Option<u32>,
+    #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
+    prepared_display: Option<PreparedDisplay>,
 ) -> Option<ResultType<bool>> {
     let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
         let res = turn_on_privacy_sync(
             &impl_key,
             conn_id,
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
             prepared_display,
         );
         let _ = tx.send(res);
@@ -324,7 +352,8 @@ async fn turn_on_privacy_async(
 fn turn_on_privacy_sync(
     impl_key: &str,
     conn_id: i32,
-    #[cfg(windows)] prepared_display: Option<u32>,
+    #[cfg(any(windows, all(target_os = "linux", feature = "drm")))]
+    prepared_display: Option<PreparedDisplay>,
 ) -> Option<ResultType<bool>> {
     // Check if privacy mode is already on or occupied by another one
     let mut privacy_mode_lock = PRIVACY_MODE.lock().unwrap();
@@ -375,7 +404,11 @@ fn turn_on_privacy_sync(
     }
 
     // turn on privacy mode
-    Some(privacy_mode.turn_on_privacy(conn_id))
+    Some(privacy_mode.turn_on_privacy(
+        conn_id,
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        prepared_display,
+    ))
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -468,6 +501,10 @@ pub fn get_supported_privacy_mode_impl() -> Vec<(&'static str, &'static str)> {
         // doesn't provide multiple modes like Windows does.
         vec![(macos::PRIVACY_MODE_IMPL, "privacy_mode_impl_macos_tip")]
     }
+    #[cfg(target_os = "linux")]
+    if is_privacy_mode_supported() {
+        return vec![(linux::IMPL, "Privacy mode")];
+    }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Vec::new()
@@ -521,6 +558,13 @@ pub fn check_privacy_mode_err(
 #[inline]
 pub fn is_privacy_mode_supported() -> bool {
     !DEFAULT_PRIVACY_MODE_IMPL.is_empty()
+}
+
+#[cfg(target_os = "linux")]
+pub fn privacy_screen_lost(conn_id: i32) -> bool {
+    let mut mode = PRIVACY_MODE.lock().unwrap();
+    mode.as_mut()
+        .is_some_and(|m| m.pre_conn_id() == conn_id && m.privacy_screen_lost())
 }
 
 #[inline]

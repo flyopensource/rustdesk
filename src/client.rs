@@ -2841,6 +2841,9 @@ pub struct LoginConfigHandler {
     pub remember: bool,
     login_method: login_method::LoginMethod,
     config: PeerConfig,
+    // The saved preference requests automatic activation on the first frame.
+    // Only the current connection's success notification confirms it is on.
+    privacy_mode_active: bool,
     pub port_forward: (String, i32),
     /// This login's `multiplex`, filled with `port_forward` under the turn
     /// lock. `port_forward_mux` says whether a mapping probes for the tunnel;
@@ -3269,7 +3272,7 @@ impl LoginConfigHandler {
             .into();
         } else if name == "privacy-mode" {
             // try toggle privacy mode
-            option.privacy_mode = (if config.privacy_mode.v {
+            option.privacy_mode = (if self.privacy_mode_active {
                 BoolOption::No
             } else {
                 BoolOption::Yes
@@ -3491,7 +3494,7 @@ impl LoginConfigHandler {
         } else if name == keys::OPTION_TERMINAL_PERSISTENT {
             self.config.terminal_persistent.v
         } else if name == "privacy-mode" {
-            self.config.privacy_mode.v
+            self.privacy_mode_active
         } else if name == keys::OPTION_ENABLE_FILE_COPY_PASTE {
             self.config.enable_file_copy_paste.v
         } else if name == "disable-audio" {
@@ -5807,6 +5810,15 @@ mod trusted_devices_tests;
 #[cfg(test)]
 mod auto_login_tests {
     use super::*;
+
+    #[test]
+    fn saved_privacy_preference_does_not_confirm_the_new_session() {
+        let mut login = LoginConfigHandler::default();
+        login.config.privacy_mode.v = true;
+        assert!(!login.get_toggle_option("privacy-mode"));
+        login.privacy_mode_active = true;
+        assert!(login.get_toggle_option("privacy-mode"));
+    }
 
     #[test]
     fn hidden_os_password_skips_auto_login_with_a_saved_password() {

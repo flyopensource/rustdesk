@@ -129,6 +129,10 @@ impl<T: InvokeUiSession> Remote<T> {
         receiver: mpsc::UnboundedReceiver<Data>,
         sender: mpsc::UnboundedSender<Data>,
     ) -> Self {
+        let was_private = std::mem::take(&mut handler.lc.write().unwrap().privacy_mode_active);
+        if was_private {
+            handler.update_privacy_mode();
+        }
         Self {
             handler,
             audio_sender: crate::client::start_audio_thread(),
@@ -1542,9 +1546,7 @@ impl<T: InvokeUiSession> Remote<T> {
             return;
         }
         let lc = self.handler.lc.read().unwrap();
-        if lc.version >= hbb_common::get_version_number("1.2.4")
-            && lc.get_toggle_option("privacy-mode")
-        {
+        if lc.version >= hbb_common::get_version_number("1.2.4") && lc.privacy_mode.v {
             let impl_key = lc.get_option("privacy-mode-impl-key");
             if impl_key == crate::privacy_mode::PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
                 && !self.peer_info.is_support_virtual_display()
@@ -2748,8 +2750,11 @@ impl<T: InvokeUiSession> Remote<T> {
                 .options
                 .insert("privacy-mode-impl-key".to_string(), impl_key);
         }
-        self.handler.save_config(config);
-
+        {
+            let mut lc = self.handler.lc.write().unwrap();
+            lc.save_config(config);
+            lc.privacy_mode_active = on;
+        }
         self.handler.update_privacy_mode();
     }
 
@@ -3241,6 +3246,30 @@ mod tests {
             ..Default::default()
         });
         Data::Message(msg)
+    }
+
+    #[tokio::test]
+    async fn privacy_reconnect_requests_restore_without_showing_success() {
+        let (old, mut peer, mut far) = remote_and_peer().await;
+        {
+            let mut lc = old.handler.lc.write().unwrap();
+            lc.version = hbb_common::get_version_number("1.5.5");
+            lc.config.privacy_mode.v = true;
+            lc.privacy_mode_active = true;
+            lc.config.options.insert(
+                "privacy-mode-impl-key".into(),
+                "privacy_mode_impl_kde".into(),
+            );
+        }
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let remote = Remote::new(old.handler.clone(), receiver, sender);
+        remote.send_toggle_privacy_mode_msg(&mut peer).await;
+        let bytes = timeout(1000, far.next()).await.unwrap().unwrap().unwrap();
+        let msg = Message::parse_from_bytes(&bytes).unwrap();
+        let request = msg.misc().toggle_privacy_mode();
+        assert!(request.on);
+        assert_eq!(request.impl_key, "privacy_mode_impl_kde");
+        assert!(!remote.handler.get_toggle_option("privacy-mode".into()));
     }
 
     // A clipboard queued before this round's login stays here; what the login itself sends

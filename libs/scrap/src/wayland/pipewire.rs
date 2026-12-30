@@ -111,6 +111,7 @@ pub struct PwStreamInfo {
     pub path: u64,
     source_type: u64,
     position: (i32, i32),
+    has_position: bool,
     size: (usize, usize),
 }
 
@@ -291,13 +292,17 @@ fn gst_element(name: &str) -> ResultType<gst::Element> {
 
 impl PipeWireRecorder {
     pub fn new(capturable: PipeWireCapturable) -> ResultType<Self> {
+        Self::from_node(&capturable.fd, capturable.path)
+    }
+
+    fn from_node(fd: &OwnedFd, path: u64) -> ResultType<Self> {
         let pipeline = gst::Pipeline::new(None);
         // Clock waits on stale capture timestamps can exhaust the compositor's buffers.
         pipeline.use_clock(None::<&gst::Clock>);
 
         let src = gst_element("pipewiresrc")?;
-        src.set_property("fd", &capturable.fd.as_raw_fd())?;
-        src.set_property("path", &format!("{}", capturable.path))?;
+        src.set_property("fd", &fd.as_raw_fd())?;
+        src.set_property("path", &format!("{}", path))?;
         src.set_property("keepalive_time", &1_000.as_raw_fd())?;
 
         // For some reason pipewire blocks on destruction of AppSink if this is not set to true,
@@ -341,21 +346,21 @@ impl PipeWireRecorder {
         // Adding a short sleep period can also reduce the probability of crashes.
         debug!(
             "[gstreamer] Setting pipeline {} to PLAYING state...",
-            capturable.fd.as_raw_fd()
+            fd.as_raw_fd()
         );
         let (pipeline, appsink) = match pipeline.set_state(gst::State::Playing) {
             Ok(_) => (pipeline, appsink),
             Err(e) => {
                 warn!(
                     "[gstreamer] System-memory pipeline {} failed ({}), retrying with linear DMA-BUF",
-                    capturable.fd.as_raw_fd(),
+                    fd.as_raw_fd(),
                     e
                 );
                 // Release the PipeWire stream before the next pipeline connects to the same node.
                 if let Err(e) = pipeline.set_state(gst::State::Null) {
                     warn!("[gstreamer] Failed to stop pipeline: {}", e);
                 }
-                build_dmabuf_pipeline(&capturable)?
+                build_dmabuf_pipeline(fd, path)?
             }
         };
 
@@ -369,13 +374,13 @@ impl PipeWireRecorder {
                 (Ok(_), gst::State::Playing, _) => {
                     debug!(
                         "[gstreamer] Pipeline {} state confirmed as PLAYING.",
-                        capturable.fd.as_raw_fd()
+                        fd.as_raw_fd()
                     );
                 }
                 (result, state, pending) => {
                     warn!(
                     "[gstreamer] Pipeline {} state change incomplete: result={:?}, state={:?}, pending={:?}",
-                    capturable.fd.as_raw_fd(), result, state, pending
+                    fd.as_raw_fd(), result, state, pending
                 );
                 }
             }
@@ -400,14 +405,14 @@ impl PipeWireRecorder {
 // Same as the pipeline in `PipeWireRecorder::new`, but for DMA-BUF: no videoconvert (it cannot
 // import DMA-BUF) and no always-copy (it copies only the PipeWire chunk, whose size is a
 // placeholder for DMA-BUF, 1 byte on niri; the frame is read through the fd instead).
-fn build_dmabuf_pipeline(capturable: &PipeWireCapturable) -> ResultType<(gst::Pipeline, AppSink)> {
+fn build_dmabuf_pipeline(fd: &OwnedFd, path: u64) -> ResultType<(gst::Pipeline, AppSink)> {
     let pipeline = gst::Pipeline::new(None);
     // Clock waits on stale capture timestamps can exhaust the compositor's buffers.
     pipeline.use_clock(None::<&gst::Clock>);
 
     let src = gst_element("pipewiresrc")?;
-    src.set_property("fd", &capturable.fd.as_raw_fd())?;
-    src.set_property("path", &format!("{}", capturable.path))?;
+    src.set_property("fd", &fd.as_raw_fd())?;
+    src.set_property("path", &format!("{}", path))?;
     src.set_property("keepalive_time", &1_000.as_raw_fd())?;
 
     let sink = gst_element("appsink")?;
@@ -427,7 +432,7 @@ fn build_dmabuf_pipeline(capturable: &PipeWireCapturable) -> ResultType<(gst::Pi
 
     debug!(
         "[gstreamer] Setting DMA-BUF pipeline {} to PLAYING state...",
-        capturable.fd.as_raw_fd()
+        fd.as_raw_fd()
     );
     if let Err(e) = pipeline.set_state(gst::State::Playing) {
         if let Err(e) = pipeline.set_state(gst::State::Null) {
@@ -912,7 +917,7 @@ where
     m.sender = Some("org.freedesktop.portal.Desktop".into());
     m.interface = Some("org.freedesktop.portal.Request".into());
     conn.add_match(m, move |r: OrgFreedesktopPortalRequestResponse, c, m| {
-        debug!("Response from DBus: response: {:?}, message: {:?}", r, m);
+        trace!("Portal response code {}", r.response);
         match r.response {
             0 => {}
             1 => {
@@ -1002,6 +1007,7 @@ fn streams_from_response(response: OrgFreedesktopPortalRequestResponse) -> Vec<P
                             .get("source_type")
                             .map_or(Some(0), |v| v.as_u64())?,
                         position: (0, 0),
+                        has_position: false,
                         size: (0, 0),
                     };
                     let v = attributes
@@ -1034,9 +1040,9 @@ fn streams_from_response(response: OrgFreedesktopPortalRequestResponse) -> Vec<P
                             .next();
                         if let Some(v) = v {
                             if v.len() == 2 {
+                                info.has_position = true;
                                 info.position.0 = v[0] as _;
                                 info.position.1 = v[1] as _;
-                                HAS_POSITION_ATTR.store(true, Ordering::SeqCst);
                             }
                         }
                     }
@@ -1048,7 +1054,7 @@ fn streams_from_response(response: OrgFreedesktopPortalRequestResponse) -> Vec<P
     .unwrap_or_default()
 }
 
-static mut INIT: bool = false;
+const PRIVACY_TOKEN_KEY: &str = "wayland-privacy-restore-token";
 const RESTORE_TOKEN: &str = "restore_token";
 const RESTORE_TOKEN_CONF_KEY: &str = "wayland-restore-token";
 const PIPEWIRE_DISPLAY_OFFSET_CONF_KEY: &str = "wayland-pipewire-display-offset";
@@ -1063,22 +1069,24 @@ pub fn get_available_cursor_modes() -> Result<u32, dbus::Error> {
     portal.available_cursor_modes()
 }
 
-// mostly inspired by https://gitlab.gnome.org/-/snippets/39
-pub fn request_remote_desktop(
-    capture_cursor: bool,
-) -> ResultType<(
+type PortalSession = (
     SyncConnection,
     OwnedFd,
     Vec<PwStreamInfo>,
     dbus::Path<'static>,
     bool,
-)> {
-    unsafe {
-        if !INIT {
-            gstreamer::init()?;
-            INIT = true;
-        }
-    }
+);
+
+pub fn request_remote_desktop(capture_cursor: bool) -> ResultType<PortalSession> {
+    request_session(capture_cursor, RESTORE_TOKEN_CONF_KEY, || false)
+}
+
+fn request_session(
+    capture_cursor: bool,
+    token_key: &'static str,
+    cancelled: impl Fn() -> bool,
+) -> ResultType<PortalSession> {
+    gstreamer::init()?;
     let conn =
         SyncConnection::new_session().map_err(|e| anyhow!(dbus_stage_err("session-bus", &e)))?;
     let portal = get_portal(&conn);
@@ -1123,7 +1131,7 @@ pub fn request_remote_desktop(
             streams.clone(),
             session.clone(),
             trace.clone(),
-            is_support_restore_token,
+            is_support_restore_token.then_some(token_key),
             capture_cursor,
         ),
         trace.clone(),
@@ -1140,6 +1148,9 @@ pub fn request_remote_desktop(
 
     // wait 3 minutes for user interaction
     for _ in 0..1800 {
+        if cancelled() {
+            bail!("Screen sharing cancelled");
+        }
         conn.process(Duration::from_millis(100))
             .map_err(|e| anyhow!(dbus_stage_err(trace_res.waiting_stage().as_str(), &e)))?;
         // Once we got a file descriptor we are done!
@@ -1183,7 +1194,7 @@ fn on_create_session_response(
     streams: Arc<Mutex<Vec<PwStreamInfo>>>,
     session: Arc<Mutex<Option<dbus::Path<'static>>>>,
     trace: PortalTrace,
-    is_support_restore_token: bool,
+    token_key: Option<&'static str>,
     capture_cursor: bool,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
@@ -1215,8 +1226,8 @@ fn on_create_session_response(
         let mut args: PropMap = HashMap::new();
         // See `is_server_running()` to understand the following code.
         if is_server_running() {
-            if is_support_restore_token {
-                let restore_token = config::LocalConfig::get_option(RESTORE_TOKEN_CONF_KEY);
+            if let Some(token_key) = token_key {
+                let restore_token = config::LocalConfig::get_option(token_key);
                 if !restore_token.is_empty() {
                     args.insert(RESTORE_TOKEN.to_string(), Variant(Box::new(restore_token)));
                 }
@@ -1251,7 +1262,7 @@ fn on_create_session_response(
                     streams.clone(),
                     trace.clone(),
                     ses.clone(),
-                    is_support_restore_token,
+                    token_key,
                 ),
                 trace.clone(),
                 PortalStage::SelectSources,
@@ -1279,7 +1290,7 @@ fn on_create_session_response(
                     streams.clone(),
                     trace.clone(),
                     ses.clone(),
-                    is_support_restore_token,
+                    token_key,
                 ),
                 trace.clone(),
                 PortalStage::SelectDevices,
@@ -1298,7 +1309,7 @@ fn on_select_devices_response(
     streams: Arc<Mutex<Vec<PwStreamInfo>>>,
     trace: PortalTrace,
     session: dbus::Path<'static>,
-    is_support_restore_token: bool,
+    token_key: Option<&'static str>,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
     &SyncConnection,
@@ -1328,7 +1339,7 @@ fn on_select_devices_response(
                 streams.clone(),
                 trace.clone(),
                 session.clone(),
-                is_support_restore_token,
+                token_key,
             ),
             trace.clone(),
             PortalStage::SelectSources,
@@ -1346,7 +1357,7 @@ fn on_select_sources_response(
     streams: Arc<Mutex<Vec<PwStreamInfo>>>,
     trace: PortalTrace,
     session: dbus::Path<'static>,
-    is_support_restore_token: bool,
+    token_key: Option<&'static str>,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
     &SyncConnection,
@@ -1369,7 +1380,7 @@ fn on_select_sources_response(
                 streams.clone(),
                 session.clone(),
                 trace.clone(),
-                is_support_restore_token,
+                token_key,
             ),
             trace.clone(),
             PortalStage::Start,
@@ -1391,7 +1402,7 @@ fn on_start_response(
     streams: Arc<Mutex<Vec<PwStreamInfo>>>,
     session: dbus::Path<'static>,
     trace: PortalTrace,
-    is_support_restore_token: bool,
+    token_key: Option<&'static str>,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
     &SyncConnection,
@@ -1401,15 +1412,14 @@ fn on_start_response(
         let portal = get_portal(c);
         // See `is_server_running()` to understand the following code.
         if is_server_running() {
-            if is_support_restore_token {
-                if let Some(restore_token) = r.results.get(RESTORE_TOKEN) {
-                    if let Some(restore_token) = restore_token.as_str() {
-                        config::LocalConfig::set_option(
-                            RESTORE_TOKEN_CONF_KEY.to_owned(),
-                            restore_token.to_owned(),
-                        );
-                    }
-                }
+            if let Some(token_key) = token_key {
+                // Tokens are single-use. An approved session without a
+                // replacement token must ask again next time.
+                let token = r.results.get(RESTORE_TOKEN).and_then(|v| v.as_str());
+                config::LocalConfig::set_option(
+                    token_key.to_owned(),
+                    token.unwrap_or_default().to_owned(),
+                );
             }
         }
 
@@ -1431,6 +1441,67 @@ fn on_start_response(
     }
 }
 
+// A short-lived ScreenCast session independent of the normal Wayland fallback.
+// Its grant covers all monitors and must not replace a user's normal screen choice.
+pub struct PrivacyStream {
+    pub position: Option<(i32, i32)>,
+    pub size: (usize, usize),
+    pub recorder: PipeWireRecorder,
+    _session: Arc<(SyncConnection, OwnedFd)>,
+}
+
+impl PrivacyStream {
+    pub fn ended(&self) -> bool {
+        self.recorder.appsink.is_eos()
+            || self.recorder.pipeline.get_bus().map_or(false, |bus| {
+                bus.pop_filtered(&[gst::MessageType::Error, gst::MessageType::Eos])
+                    .is_some()
+            })
+    }
+}
+
+pub fn has_privacy_selection() -> bool {
+    !config::LocalConfig::get_option(PRIVACY_TOKEN_KEY).is_empty()
+}
+
+pub fn forget_privacy_selection() {
+    config::LocalConfig::set_option(PRIVACY_TOKEN_KEY.to_owned(), String::new());
+}
+
+pub fn request_privacy_streams(cancelled: impl Fn() -> bool) -> ResultType<Vec<PrivacyStream>> {
+    if !is_server_running() {
+        bail!("Privacy screen sharing requires the RustDesk service");
+    }
+    let (conn, fd, streams, _, _) = request_session(false, PRIVACY_TOKEN_KEY, &cancelled)?;
+    // pipewiresrc shares a core by fd number. Duplicating the socket makes
+    // independent cores read each other's messages on multi-monitor sessions.
+    let session = Arc::new((conn, fd));
+    streams
+        .iter()
+        .map(|stream| {
+            if cancelled() {
+                bail!("Privacy screen sharing cancelled");
+            }
+            let mut recorder = PipeWireRecorder::from_node(&session.1, stream.path)?;
+            let size = recorder
+                .capture(2500)
+                .map_err(|e| anyhow!(e.to_string()))?
+                .size();
+            if size.0 == 0 || size.1 == 0 {
+                bail!("No PipeWire frame received for the privacy screen");
+            }
+            // Let the first keepalive frame through even on an idle desktop.
+            recorder.saved_raw_data.clear();
+            Ok(PrivacyStream {
+                position: stream.has_position.then_some(stream.position),
+                size,
+                recorder,
+                _session: session.clone(),
+            })
+        })
+        .collect()
+}
+
 pub fn get_capturables() -> Result<Vec<PipeWireCapturable>, Box<dyn Error>> {
     let mut rdp_connection = match RDP_SESSION_INFO.lock() {
         Ok(conn) => conn,
@@ -1441,6 +1512,7 @@ pub fn get_capturables() -> Result<Vec<PipeWireCapturable>, Box<dyn Error>> {
         let (conn, fd, streams, session, is_support_restore_token) = request_remote_desktop(false)?;
         let conn = Arc::new(conn);
 
+        HAS_POSITION_ATTR.store(streams.iter().any(|s| s.has_position), Ordering::SeqCst);
         let rdp_info = RdpSessionInfo {
             conn,
             streams,

@@ -433,6 +433,8 @@ pub(super) struct CapturerInfo {
     pub privacy_mode_id: i32,
     pub _capturer_privacy_mode_id: i32,
     pub capturer: Box<dyn TraitCapturer>,
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    pub _monitor: Option<super::privacy_capture::Monitor>,
 }
 
 impl Deref for CapturerInfo {
@@ -540,6 +542,8 @@ fn get_capturer_monitor(
         privacy_mode_id,
         _capturer_privacy_mode_id: capturer_privacy_mode_id,
         capturer,
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        _monitor: None,
     })
 }
 
@@ -581,6 +585,8 @@ fn get_capturer_camera(current: usize) -> ResultType<CapturerInfo> {
         privacy_mode_id,
         _capturer_privacy_mode_id: privacy_mode_id,
         capturer,
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        _monitor: None,
     });
 }
 fn get_capturer(
@@ -815,7 +821,22 @@ fn run(vs: VideoService) -> ResultType<()> {
 
         let time = now - start;
         let ms = (time.as_secs() * 1000 + time.subsec_millis() as u64) as i64;
-        let res = match c.frame(spf) {
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        let privacy = if vs.source.is_monitor() {
+            super::privacy_capture::active()
+        } else {
+            None
+        };
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        let mut stream = privacy.as_ref().and_then(|p| p.stream(c.origin));
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        let frame = match &privacy {
+            Some(p) => p.frame(stream.as_deref_mut(), (c.width, c.height), spf),
+            None => c.frame(spf),
+        };
+        #[cfg(not(all(target_os = "linux", feature = "drm")))]
+        let frame = c.frame(spf);
+        let res = match frame {
             Ok(frame) => {
                 repeat_encode_counter = 0;
                 if frame.valid() {
@@ -898,6 +919,11 @@ fn run(vs: VideoService) -> ResultType<()> {
             Err(err) => Err(err),
         };
 
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        {
+            drop(stream);
+            drop(privacy);
+        }
         match res {
             Err(ref e) if e.kind() == WouldBlock => {
                 #[cfg(windows)]
@@ -1251,6 +1277,11 @@ fn check_privacy_mode_changed(
     display_idx: usize,
     ci: &CapturerInfo,
 ) -> ResultType<()> {
+    // KWin filters the existing PipeWire stream. Restarting it can drop the portal grant.
+    #[cfg(target_os = "linux")]
+    if ci.privacy_mode_id == INVALID_PRIVACY_MODE_CONN_ID {
+        return Ok(());
+    }
     let privacy_mode_id_2 = get_privacy_mode_conn_id().unwrap_or(INVALID_PRIVACY_MODE_CONN_ID);
     if ci.privacy_mode_id != privacy_mode_id_2 {
         if privacy_mode_id_2 != INVALID_PRIVACY_MODE_CONN_ID {

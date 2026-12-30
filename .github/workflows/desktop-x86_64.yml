@@ -8,6 +8,10 @@ on:
         required: true
         default: desktop
         type: string
+      build-appimage:
+        description: Build and publish Linux AppImage
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,3 +24,4 @@ jobs:
       upload-artifact: true
       upload-tag: ${{ inputs.release-tag }}
       desktop-only: true
+      build-appimage: ${{ inputs.build-appimage }}

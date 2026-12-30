@@ -12,6 +12,9 @@ on:
       desktop-only:
         type: boolean
         default: false
+      build-appimage:
+        type: boolean
+        default: false
       publish-update-metadata:
         type: boolean
         default: false
@@ -3063,7 +3066,7 @@ jobs:
     name: Build appimage ${{ matrix.job.target }}
     needs: [build-rustdesk-linux]
     runs-on: ubuntu-22.04
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ inputs.upload-artifact && inputs.build-appimage }}
     strategy:
       fail-fast: false
       matrix:

@@ -1213,6 +1213,22 @@ jobs:
           # Opt-in, and its macOS tests run nowhere else.
           cargo test --locked --release -p clipboard --features unix-file-copy-paste
 
+      - name: Ad-hoc sign and test macOS app
+        if: env.UPLOAD_ARTIFACT == 'true' && env.MACOS_P12_BASE64 == ''
+        timeout-minutes: 5
+        run: |
+          app=./flutter/build/macos/Build/Products/Release/RustDesk.app
+          # Ad-hoc signatures lack the Team ID required by hardened runtime library validation.
+          entitlements="$RUNNER_TEMP/adhoc.entitlements"
+          cp ./flutter/macos/Runner/Release.entitlements "$entitlements"
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$entitlements"
+          bash ./.github/scripts/sign-macos-app.sh "$app" - "$entitlements"
+          reported_version="$("$app/Contents/MacOS/RustDesk" --version)"
+          if [ "$reported_version" != "$VERSION" ]; then
+            echo "::error::RustDesk reports version '$reported_version', expected '$VERSION'"
+            exit 1
+          fi
+
       - name: create unsigned dmg
         if: env.UPLOAD_ARTIFACT == 'true'
         run: |

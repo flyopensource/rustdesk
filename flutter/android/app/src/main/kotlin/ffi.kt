@@ -13,6 +13,8 @@ object FFI {
     }
 
     external fun init(ctx: Context)
+    // Only linked by the standalone Android host.
+    external fun hostCommand(action: String, id: Int = 0, value: String = ""): String
     external fun onAppStart(ctx: Context)
     external fun setClipboardManager(clipboardManager: RdClipboardManager)
     external fun startServer(app_dir: String, home_dir: String, custom_client_config: String)

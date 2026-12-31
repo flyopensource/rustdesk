@@ -11,7 +11,7 @@ import android.widget.Toast
 import com.hjq.permissions.XXPermissions
 import io.flutter.embedding.android.FlutterActivity
 
-const val DEBUG_BOOT_COMPLETED = "com.carriez.flutter_hbb.DEBUG_BOOT_COMPLETED"
+val DEBUG_BOOT_COMPLETED = "${BuildConfig.APPLICATION_ID}.DEBUG_BOOT_COMPLETED"
 private const val QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
 
 class BootReceiver : BroadcastReceiver() {
@@ -79,7 +79,7 @@ class BootReceiver : BroadcastReceiver() {
                 action = ACT_INIT_MEDIA_PROJECTION_AND_SERVICE
                 putExtra(EXT_INIT_FROM_BOOT, true)
             }
-            Toast.makeText(context, "RustDesk is Open", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "${context.getString(R.string.app_name)} is Open", Toast.LENGTH_LONG).show()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(it)
             } else {

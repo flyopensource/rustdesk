@@ -4234,6 +4234,9 @@ List<String> getPrinterNames() {
   }
 }
 
+const androidAppName =
+    String.fromEnvironment('RUD_ANDROID_APP_NAME', defaultValue: 'RustDesk');
+
 String _appName = '';
 String get appName {
   if (_appName.isEmpty) {

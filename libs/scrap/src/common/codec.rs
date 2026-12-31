@@ -137,6 +137,9 @@ impl Encoder {
             EncoderCfg::VPX(_) => Ok(Encoder {
                 codec: Box::new(VpxEncoder::new(config, i444)?),
             }),
+            #[cfg(all(target_os = "android", feature = "android-host"))]
+            EncoderCfg::AOM(_) => bail!("AV1 is unavailable on the native Android host"),
+            #[cfg(not(all(target_os = "android", feature = "android-host")))]
             EncoderCfg::AOM(_) => Ok(Encoder {
                 codec: Box::new(AomEncoder::new(config, i444)?),
             }),
@@ -335,7 +338,7 @@ impl Encoder {
             av1: !disable_av1(),
             i444: Some(CodecAbility {
                 vp9: true,
-                av1: true,
+                av1: !cfg!(all(target_os = "android", feature = "android-host")),
                 ..Default::default()
             })
             .into(),
@@ -436,7 +439,7 @@ impl Decoder {
             ability_av1: if disable_av1() { 0 } else { 1 },
             i444: Some(CodecAbility {
                 vp9: true,
-                av1: true,
+                av1: !cfg!(all(target_os = "android", feature = "android-host")),
                 ..Default::default()
             })
             .into(),
@@ -1033,7 +1036,7 @@ pub fn codec_thread_num(limit: usize) -> usize {
 fn disable_av1() -> bool {
     // aom is very slow for x86 sciter version on windows x64
     // disable it for all 32 bit platforms
-    std::mem::size_of::<usize>() == 4
+    cfg!(all(target_os = "android", feature = "android-host")) || std::mem::size_of::<usize>() == 4
 }
 
 #[cfg(not(target_os = "ios"))]

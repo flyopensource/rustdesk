@@ -208,6 +208,13 @@ pub fn translate_locale(name: String, locale: &str) -> String {
         locale,
         cjk_ui_unavailable(),
     );
+    #[cfg(all(target_os = "android", feature = "android-host"))]
+    let m = match lang.as_str() {
+        "zh-cn" => cn::T.deref(),
+        "zh-tw" => tw::T.deref(),
+        _ => en::T.deref(),
+    };
+    #[cfg(not(all(target_os = "android", feature = "android-host")))]
     let m = match lang.as_str() {
         "fr" => fr::T.deref(),
         "zh-cn" => cn::T.deref(),
@@ -270,6 +277,10 @@ pub fn translate_locale(name: String, locale: &str) -> String {
         let mut s = s.to_string();
         if let Some(value) = placeholder_value.as_ref() {
             s = s.replace("{}", &value);
+        }
+        #[cfg(target_os = "android")]
+        {
+            s = crate::platform::android_branding::translate_app_text(&name, s);
         }
         if !crate::is_rustdesk() {
             if s.contains("RustDesk")

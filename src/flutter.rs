@@ -1559,6 +1559,9 @@ pub mod connection_manager {
         }
 
         fn new_message(&self, id: i32, text: String) {
+            #[cfg(all(target_os = "android", feature = "android-host"))]
+            crate::android_host::receive_message(id, text);
+            #[cfg(not(all(target_os = "android", feature = "android-host")))]
             self.push_event(
                 "chat_server_mode",
                 &[("id", &id.to_string()), ("text", &text)],

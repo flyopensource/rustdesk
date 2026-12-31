@@ -1,0 +1,119 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'com.google.protobuf'
+}
+
+def shared = file('../../flutter/android/app')
+// Match Flutter's split-per-ABI versionCode for in-place ARM64 updates.
+def versionLine = file('../../flutter/pubspec.yaml').readLines().find { it.startsWith('version:') }
+def appVersion = versionLine =~ /^version:\s*([^+\s]+)\+(\d+)\s*$/
+if (!appVersion.matches()) throw new GradleException('Expected version: name+code in flutter/pubspec.yaml')
+def hostVersionName = appVersion.group(1)
+def hostVersionCode = 2000 + appVersion.group(2).toInteger()
+def signing = new Properties()
+def props = new File(shared.parentFile, 'key.properties')
+if (props.exists()) props.withInputStream { signing.load(it) }
+
+// Use the verifier shipped with the exact Rust dependency, just like the Flutter app.
+def metadata = providers.exec {
+    workingDir file('../..')
+    commandLine 'cargo', 'metadata', '--format-version', '1', '--locked', '--offline'
+}.standardOutput.asText.get()
+def verifier = new JsonSlurper().parseText(metadata).packages.find {
+    it.name == 'rustls-platform-verifier-android'
+}
+repositories {
+    google()
+    mavenCentral()
+    maven { url = 'https://jitpack.io' }
+    maven {
+        url = new File(file(verifier.manifest_path).parentFile, 'maven')
+        metadataSources.artifact()
+    }
+}
+
+android {
+    namespace 'com.carriez.flutter_hbb'
+    compileSdk 36
+    buildFeatures { buildConfig true }
+    defaultConfig {
+        applicationId (System.getenv('RUD_ANDROID_PACKAGE_NAME') ?: 'com.carriez.flutter_hbb')
+        minSdk 22
+        targetSdk 36
+        versionCode hostVersionCode
+        versionName hostVersionName
+        buildConfigField 'boolean', 'MANAGED_STORAGE', 'true'
+        resourceConfigurations += ['en', 'zh']
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets {
+        def brandRes = System.getenv('RUD_ANDROID_BRAND_RES')
+        if (brandRes) release.res.srcDir brandRes
+        main {
+            res.srcDir new File(shared, 'src/main/res')
+            jniLibs.srcDirs = ['build/native']
+            proto.srcDir '../../libs/base/protos'
+            proto.includes += 'message.proto'
+        }
+    }
+    signingConfigs {
+        release {
+            if (props.exists()) {
+                storeFile shared.toPath().resolve(signing.storeFile).toFile()
+                storePassword signing.storePassword
+                keyAlias signing.keyAlias
+                keyPassword signing.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), new File(shared, 'proguard-rules')
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    kotlinOptions { jvmTarget = '1.8' }
+}
+
+kotlin.sourceSets.main.kotlin {
+    srcDir new File(shared, 'src/main/kotlin')
+    exclude '**/MainActivity.kt', '**/DocumentPicker.kt', '**/BootReceiver.kt'
+}
+
+// A standalone Gradle invocation must not silently produce an APK without JNI.
+def checkNative = tasks.register('checkHostLibraries') {
+    inputs.files('build/native/arm64-v8a/librustdesk.so', 'build/native/arm64-v8a/libc++_shared.so')
+    doLast {
+        if (inputs.files.any { !it.isFile() }) {
+            throw new GradleException('Run android-host/build-native.sh before packaging')
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn(checkNative) }
+
+protobuf {
+    protoc { artifact = 'com.google.protobuf:protoc:3.20.1' }
+    generateProtoTasks {
+        all().configureEach { task ->
+            task.builtins { java { option 'lite' } }
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.protobuf:protobuf-javalite:3.20.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.media:media:1.6.0'
+    implementation 'com.github.getActivity:XXPermissions:18.5'
+    implementation 'com.caverock:androidsvg-aar:1.4'
+    implementation 'rustls:rustls-platform-verifier:0.1.1'
+}

@@ -129,7 +129,10 @@ async fn start_hbbs_sync_async() {
                     *PRO.lock().unwrap() = false;
                     continue;
                 }
-                if config::option2bool("stop-service", &Config::get_option("stop-service")) {
+                // A managed native host needs its signed policy before screen sharing starts.
+                let managed_host = cfg!(all(target_os = "android", feature = "android-host"))
+                    && requires_device_auth;
+                if !managed_host && config::option2bool("stop-service", &Config::get_option("stop-service")) {
                     continue;
                 }
                 #[cfg(target_os = "android")]
@@ -357,6 +360,8 @@ async fn start_hbbs_sync_async() {
                         "active_source": crate::android_provisioning::server_profile_source(),
                         "connected": hbb_common::config::get_online_state() > 0,
                     });
+                    #[cfg(feature = "android-host")]
+                    crate::android_host::update_heartbeat(&mut v);
                 }
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if requires_device_auth {

@@ -108,6 +108,8 @@ android {
     namespace "com.carriez.flutter_hbb"
     compileSdkVersion 36
     sourceSets {
+        def brandRes = System.getenv('RUD_ANDROID_BRAND_RES')
+        if (brandRes) release.res.srcDir brandRes
         if (managedStorage) main.manifest.srcFile managedManifest
         main.java.srcDirs += 'src/main/kotlin'
 
@@ -125,7 +127,7 @@ android {
         buildConfigField 'boolean', 'MANAGED_STORAGE', managedStorage.toString()
         manifestPlaceholders.managedStorageEnabled = managedStorage.toString()
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId "com.carriez.flutter_hbb"
+        applicationId (System.getenv('RUD_ANDROID_PACKAGE_NAME') ?: 'com.carriez.flutter_hbb')
         minSdkVersion 22
         targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()

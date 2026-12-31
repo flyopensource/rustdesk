@@ -3,6 +3,8 @@ pub use linux::*;
 
 #[cfg(target_os = "android")]
 pub mod android_storage;
+#[cfg(target_os = "android")]
+pub mod android_branding;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 #[cfg(windows)]

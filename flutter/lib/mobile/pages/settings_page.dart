@@ -1128,12 +1128,16 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
           tiles: [
             SettingsTile(
                 onPressed: (context) async {
+                  if (isAndroid) {
+                    showAbout(gFFI.dialogManager);
+                    return;
+                  }
                   await launchUrl(Uri.parse(url));
                 },
                 title: Text('${translate('Version')}: $version'),
                 value: Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('rustdesk.com',
+                  child: Text(isAndroid ? androidAppName : 'rustdesk.com',
                       style: TextStyle(
                         decoration: TextDecoration.underline,
                       )),
@@ -1284,7 +1288,9 @@ void showAbout(OverlayDialogManager dialogManager) {
             },
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text('rustdesk.com',
+              child: Text(isAndroid
+                  ? '${translate('powered_by_me')} · rustdesk.com'
+                  : 'rustdesk.com',
                   style: TextStyle(
                     decoration: TextDecoration.underline,
                   )),

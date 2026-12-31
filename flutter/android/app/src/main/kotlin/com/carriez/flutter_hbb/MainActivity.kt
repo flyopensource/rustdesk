@@ -157,7 +157,7 @@ class MainActivity : FlutterActivity() {
             } else RootResult(true, "")
         } else RootResult(true, "")
         val screenSet = runRoot(executor, "input keyevent KEYCODE_WAKEUP")
-        val component = "$packageName/$packageName.InputService"
+        val component = android.content.ComponentName(this, InputService::class.java).flattenToString()
         val current = runRoot(executor, "settings get secure enabled_accessibility_services")
         if (!current.ok) {
             return mapOf("status" to "failed", "root_executor" to executor.command, "root_available" to true,

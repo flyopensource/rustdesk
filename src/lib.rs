@@ -36,6 +36,7 @@ mod manual_update;
 mod version;
 pub use version::*;
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
+#[cfg(not(all(target_os = "android", feature = "android-host")))]
 mod bridge_generated;
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 pub mod flutter;
@@ -45,6 +46,8 @@ use common::*;
 mod auth_2fa;
 #[cfg(target_os = "android")]
 mod android_provisioning;
+#[cfg(all(target_os = "android", feature = "android-host"))]
+mod android_host;
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 mod desktop_enrollment_token;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

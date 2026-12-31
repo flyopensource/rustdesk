@@ -3350,6 +3350,9 @@ pub mod server_side {
                 crate::read_custom_client(&custom_client_config);
             }
         }
+        // HostApplication already installed android_logger during main_init.
+        // A second global logger panics across the JNI boundary in debug builds.
+        #[cfg(not(all(feature = "android-host", debug_assertions)))]
         hbb_common::init_log(false, "");
         config::Config::set_provisioned_server_required(
             crate::android_provisioning::is_configured(),
@@ -3359,6 +3362,15 @@ pub mod server_side {
         if let Err(error) = crate::android_provisioning::restore_cached_policy(&id, &uuid) {
             log::warn!("Cached provisioning policy rejected: {}", error);
         }
+        // A new MediaProjection grant may recreate MainService in the same process.
+        #[cfg(feature = "android-host")]
+        {
+            static START: std::sync::Once = std::sync::Once::new();
+            START.call_once(|| {
+                std::thread::spawn(|| start_server(true));
+            });
+        }
+        #[cfg(not(feature = "android-host"))]
         std::thread::spawn(move || start_server(true));
     }
 

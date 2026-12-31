@@ -4,7 +4,7 @@ import android.app.Application
 import android.util.Log
 import ffi.FFI
 
-class MainApplication : Application() {
+open class MainApplication : Application() {
     internal val documentStorage by lazy { DocumentStorage(this) }
 
     @androidx.annotation.Keep

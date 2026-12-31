@@ -117,12 +117,7 @@ restore_flutter_sources() {
         return
     fi
 
-    for relative_path in \
-        flutter/android/app/build.gradle \
-        flutter/android/gradle.properties \
-        flutter/lib/common.dart \
-        flutter/pubspec.yaml \
-        flutter/pubspec.lock; do
+    for relative_path in "${TEMP_SOURCE_FILES[@]}"; do
         cp -p "${TEMP_SOURCE_BACKUP}/${relative_path}" \
             "${REPO_ROOT}/${relative_path}"
     done
@@ -135,12 +130,7 @@ backup_flutter_sources() {
     local relative_path
 
     require_command git
-    for relative_path in \
-        flutter/android/app/build.gradle \
-        flutter/android/gradle.properties \
-        flutter/lib/common.dart \
-        flutter/pubspec.yaml \
-        flutter/pubspec.lock; do
+    for relative_path in "${TEMP_SOURCE_FILES[@]}"; do
         if ! git -C "${REPO_ROOT}" diff --quiet -- "${relative_path}" || \
             ! git -C "${REPO_ROOT}" diff --cached --quiet -- "${relative_path}"; then
             echo "ERROR: refusing to temporarily patch modified file: ${relative_path}" >&2
@@ -149,12 +139,7 @@ backup_flutter_sources() {
     done
 
     TEMP_SOURCE_BACKUP="$(mktemp -d)"
-    for relative_path in \
-        flutter/android/app/build.gradle \
-        flutter/android/gradle.properties \
-        flutter/lib/common.dart \
-        flutter/pubspec.yaml \
-        flutter/pubspec.lock; do
+    for relative_path in "${TEMP_SOURCE_FILES[@]}"; do
         install -D -m 0644 "${REPO_ROOT}/${relative_path}" \
             "${TEMP_SOURCE_BACKUP}/${relative_path}"
     done
@@ -211,6 +196,17 @@ prepare_flutter_sources() {
     local gradle_workers="${GRADLE_MAX_WORKERS:-${BUILD_MAX_JOBS}}"
     local needs_flutter_344_patch=0
 
+    flutter_version="$(flutter --version | sed -n '1s/^Flutter \([0-9.]*\).*/\1/p')"
+    if [[ -z "${flutter_version}" ]]; then
+        echo "ERROR: unable to determine Flutter version" >&2
+        exit 1
+    fi
+    # Protect only files the selected Flutter compatibility patch actually writes.
+    TEMP_SOURCE_FILES=(flutter/android/gradle.properties flutter/pubspec.yaml flutter/pubspec.lock)
+    if [[ "$(printf '%s\n' "3.44.0" "${flutter_version}" | sort -V | head -n 1)" == "3.44.0" ]]; then
+        needs_flutter_344_patch=1
+        TEMP_SOURCE_FILES+=(flutter/lib/common.dart)
+    fi
     backup_flutter_sources
     if [[ ! "${gradle_heap}" =~ ^[1-9][0-9]*[mMgG]$ ]]; then
         echo "ERROR: invalid GRADLE_MAX_HEAP: ${gradle_heap}" >&2
@@ -236,14 +232,8 @@ prepare_flutter_sources() {
         exit 1
     fi
     echo "INFO: build limits: jobs=${BUILD_MAX_JOBS}, Gradle heap=${gradle_heap}, workers=${gradle_workers}"
-    flutter_version="$(flutter --version | sed -n '1s/^Flutter \([0-9.]*\).*/\1/p')"
-    if [[ -z "${flutter_version}" ]]; then
-        echo "ERROR: unable to determine Flutter version" >&2
-        exit 1
-    fi
 
-    if [[ "$(printf '%s\n' "3.44.0" "${flutter_version}" | sort -V | head -n 1)" == "3.44.0" ]]; then
-        needs_flutter_344_patch=1
+    if [[ "${needs_flutter_344_patch}" == "1" ]]; then
         echo "INFO: applying the upstream Flutter 3.44 compatibility patch temporarily"
         (
             cd "${REPO_ROOT}"
@@ -366,8 +356,14 @@ validate_apk() {
         echo "ERROR: ${apk} does not contain ${cxx_entry}" >&2
         exit 1
     fi
-    if ! "${AAPT}" dump badging "${apk}" | \
-        grep -Fx "native-code: '${abi}'" >/dev/null; then
+    local badging
+    badging="$("${AAPT}" dump badging "${apk}")"
+    if ! grep -Fq "package: name='${RUD_ANDROID_PACKAGE_NAME:-com.carriez.flutter_hbb}'" <<<"$badging" ||
+        ! grep -Fxq "application-label:'${RUD_ANDROID_APP_NAME:-RustDesk}'" <<<"$badging"; then
+        echo "ERROR: unexpected Android package or app label in ${apk}" >&2
+        exit 1
+    fi
+    if ! grep -Fxq "native-code: '${abi}'" <<<"$badging"; then
         echo "ERROR: ${apk} does not contain only the expected ABI: ${abi}" >&2
         exit 1
     fi
@@ -463,6 +459,7 @@ install -d "${OUTPUT_DIR}" "${SYMBOL_DIR}"
 (
     cd "${SCRIPT_DIR}"
     flutter build apk --release --split-per-abi \
+        --dart-define="RUD_ANDROID_APP_NAME=${RUD_ANDROID_APP_NAME:-RustDesk}" \
         --target-platform "${TARGET_PLATFORM}" \
         --obfuscate --split-debug-info "${SYMBOL_DIR}"
 )
@@ -472,14 +469,14 @@ VERSION="${VERSION%%+*}"
 OUTPUT_NAMES=()
 if [[ "${BUILD_ANDROID_ARM64}" == "1" ]]; then
     ARM64_SOURCE="${SCRIPT_DIR}/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
-    ARM64_APK="${OUTPUT_DIR}/rustdesk-${VERSION}-arm64-v8a-signed.apk"
+    ARM64_APK="${OUTPUT_DIR}/${RUD_ANDROID_APK_NAME:-rustdesk}-${VERSION}-arm64-v8a-signed.apk"
     install -m 0644 "${ARM64_SOURCE}" "${ARM64_APK}"
     validate_apk "${ARM64_APK}" arm64-v8a "${ARM64_APK%.apk}.txt"
     OUTPUT_NAMES+=("$(basename "${ARM64_APK}")")
 fi
 if [[ "${BUILD_ANDROID_ARMV7}" == "1" ]]; then
     ARMV7_SOURCE="${SCRIPT_DIR}/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
-    ARMV7_APK="${OUTPUT_DIR}/rustdesk-${VERSION}-armeabi-v7a-signed.apk"
+    ARMV7_APK="${OUTPUT_DIR}/${RUD_ANDROID_APK_NAME:-rustdesk}-${VERSION}-armeabi-v7a-signed.apk"
     install -m 0644 "${ARMV7_SOURCE}" "${ARMV7_APK}"
     validate_apk "${ARMV7_APK}" armeabi-v7a "${ARMV7_APK%.apk}.txt"
     OUTPUT_NAMES+=("$(basename "${ARMV7_APK}")")

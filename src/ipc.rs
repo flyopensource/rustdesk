@@ -1339,7 +1339,9 @@ async fn handle(data: Data, stream: &mut Connection) {
             } else if value == "clear" {
                 set_local_option(key.clone(), "".to_owned());
                 #[cfg(target_os = "linux")]
-                scrap::wayland::pipewire::forget_privacy_selection();
+                let cleared = scrap::wayland::pipewire::forget_privacy_selection();
+                #[cfg(not(target_os = "linux"))]
+                let cleared = true;
                 // The session slot is held while a portal request waits for the user, and this ipc
                 // listener runs on one thread: wait for the slot off it, then close what the
                 // request brings back.
@@ -1350,7 +1352,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                     )
                     .await
                 );
-                Some("".to_owned())
+                Some(if cleared { "" } else { "clear failed" }.to_owned())
             } else {
                 None
             };

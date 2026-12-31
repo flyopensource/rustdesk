@@ -1227,7 +1227,7 @@ fn on_create_session_response(
         // See `is_server_running()` to understand the following code.
         if is_server_running() {
             if let Some(token_key) = token_key {
-                let restore_token = config::LocalConfig::get_option(token_key);
+                let restore_token = read_restore_token(token_key);
                 if !restore_token.is_empty() {
                     args.insert(RESTORE_TOKEN.to_string(), Variant(Box::new(restore_token)));
                 }
@@ -1416,10 +1416,7 @@ fn on_start_response(
                 // Tokens are single-use. An approved session without a
                 // replacement token must ask again next time.
                 let token = r.results.get(RESTORE_TOKEN).and_then(|v| v.as_str());
-                config::LocalConfig::set_option(
-                    token_key.to_owned(),
-                    token.unwrap_or_default().to_owned(),
-                );
+                save_restore_token(token_key, token.unwrap_or_default());
             }
         }
 
@@ -1460,12 +1457,56 @@ impl PrivacyStream {
     }
 }
 
-pub fn has_privacy_selection() -> bool {
-    !config::LocalConfig::get_option(PRIVACY_TOKEN_KEY).is_empty()
+// LocalConfig is a per-process snapshot. An older UI process saving window
+// settings must not overwrite the server's latest portal grant.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PrivacySelection {
+    token: String,
 }
 
-pub fn forget_privacy_selection() {
-    config::LocalConfig::set_option(PRIVACY_TOKEN_KEY.to_owned(), String::new());
+fn privacy_selection_path() -> std::path::PathBuf {
+    config::Config::path("wayland-privacy.toml")
+}
+
+fn read_restore_token(key: &str) -> String {
+    if key != PRIVACY_TOKEN_KEY {
+        return config::LocalConfig::get_option(key);
+    }
+    let path = privacy_selection_path();
+    // Only import the old setting before the first save. An explicit clear
+    // leaves an empty selection so a stale LocalConfig cannot revive it.
+    if matches!(path.try_exists(), Ok(false)) {
+        return config::LocalConfig::get_option_from_file(key);
+    }
+    config::load_path::<PrivacySelection>(path).token
+}
+
+fn save_restore_token(key: &str, token: &str) -> bool {
+    if key != PRIVACY_TOKEN_KEY {
+        config::LocalConfig::set_option(key.to_owned(), token.to_owned());
+        return true;
+    }
+    let selection = PrivacySelection {
+        token: token.to_owned(),
+    };
+    if let Err(err) = config::store_path(privacy_selection_path(), selection) {
+        hbb_common::throttled_log!(
+            Duration::from_secs(30),
+            warn,
+            "Failed to save Wayland privacy selection: {}",
+            err
+        );
+        return false;
+    }
+    true
+}
+
+pub fn has_privacy_selection() -> bool {
+    !read_restore_token(PRIVACY_TOKEN_KEY).is_empty()
+}
+
+pub fn forget_privacy_selection() -> bool {
+    save_restore_token(PRIVACY_TOKEN_KEY, "")
 }
 
 pub fn request_privacy_streams(cancelled: impl Fn() -> bool) -> ResultType<Vec<PrivacyStream>> {
@@ -2186,6 +2227,64 @@ fn sort_streams(
 #[cfg(test)]
 mod tests {
     use super::{corrected_origin, drm_format_pix_fmt, pack_rows, WaylandDisplayInfo};
+
+    #[test]
+    fn privacy_grant_survives_other_process_writes_and_restart() {
+        use super::{
+            config::LocalConfig, forget_privacy_selection, has_privacy_selection,
+            read_restore_token, save_restore_token, PRIVACY_TOKEN_KEY, RESTORE_TOKEN_CONF_KEY,
+        };
+        use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
+
+        // Keep the UI process alive with a cached config while the service
+        // renews the portal grant, restarts and then clears the selection.
+        let run = |dir: &std::path::Path, phase: &str| {
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env("XDG_CONFIG_HOME", dir)
+                .env("SCRAP_GRANT_TEST", phase)
+                .status()
+                .unwrap()
+                .success()
+        };
+        let Ok(phase) = env::var("SCRAP_GRANT_TEST") else {
+            let dir = env::temp_dir().join(format!("scrap-grant-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            let passed = run(&dir, "ui");
+            fs::remove_dir_all(dir).unwrap();
+            assert!(passed);
+            return;
+        };
+        let dir = std::path::PathBuf::from(env::var_os("XDG_CONFIG_HOME").unwrap());
+        assert!(dir.starts_with(env::temp_dir()));
+        assert!(super::privacy_selection_path().starts_with(&dir));
+        match phase.as_str() {
+            "ui" => {
+                LocalConfig::set_option(RESTORE_TOKEN_CONF_KEY.into(), "normal".into());
+                LocalConfig::set_option(PRIVACY_TOKEN_KEY.into(), "legacy".into());
+                assert!(run(&dir, "renew"));
+                LocalConfig::set_flutter_option("frame".into(), "moved".into());
+                assert!(run(&dir, "restart"));
+                LocalConfig::set_flutter_option("frame".into(), "resized".into());
+                assert!(run(&dir, "cleared"));
+            }
+            "renew" => {
+                assert_eq!(read_restore_token(PRIVACY_TOKEN_KEY), "legacy");
+                assert!(save_restore_token(PRIVACY_TOKEN_KEY, "renewed"));
+            }
+            "restart" => {
+                assert_eq!(read_restore_token(PRIVACY_TOKEN_KEY), "renewed");
+                let file = fs::metadata(super::privacy_selection_path()).unwrap();
+                assert_eq!(file.permissions().mode() & 0o777, 0o600);
+                assert!(forget_privacy_selection());
+            }
+            "cleared" => {
+                assert!(!has_privacy_selection());
+                assert_eq!(read_restore_token(RESTORE_TOKEN_CONF_KEY), "normal");
+            }
+            _ => panic!("unknown test phase"),
+        }
+    }
 
     #[test]
     fn a_strided_dmabuf_frame_comes_out_as_packed_rows() {
